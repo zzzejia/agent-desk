@@ -1,7 +1,7 @@
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { collect, day } from "../src/collect.js";
@@ -53,23 +53,25 @@ test("a chat, its helper and its numbers: tokens lead, dollars follow, own holds
   const r = await run(h);
   const c = byTitle(r, "Build the page");
   assert.deepEqual([r.live.v, r.live.seen, c.tool, c.id], [1, true, "claude", sha(id(1))]);
-  assert.deepEqual(c.own, [3000, 0.007]); // the reply on a model without a price adds tokens and no dollars
-  assert.deepEqual([c.tok, c.usd, c.help], [7000, 0.015, 1]);
+  assert.deepEqual(c.own, [3000, 0.007, 1]); // the reply on a model without a price adds tokens and no dollars, and the 1 says so
+  assert.deepEqual([c.tok, c.usd, c.part, c.help], [7000, 0.015, 1, 1]);
   assert.deepEqual(c.use, [6000, 0, 0, 1000, 0.01, 0, 0, 0.005]);
   assert.deepEqual([c.helpers[0].id, c.helpers[0].t, c.helpers[0].tok, c.helpers[0].up], [sha(id(1) + "H1"), "Look", 4000, null]);
   assert.deepEqual(c.min.map((x, i) => [i, x]).filter(([, x]) => x), [[4, 1500], [9, 4000], [12, 1500]]);
   assert.equal(c.minusd[4], 0.007);
+  assert.equal(c.minpart.some(Boolean), false); // each minute holds only priced or only unpriced work here
+  assert.equal(c.helpers[0].part, undefined);
   assert.equal(c.minusd[12], 0); // a reading of zero dollars: it is unpriced, and the page shows the tokens
   assert.equal(r.board.tools.find((t) => t.id === "claude").found, true);
   assert.equal(r.board.priced, "2026-12-23");
-  assert.deepEqual(r.board.tokens, [[day(NOW), "claude", 7000, 0.02]].map((x) => x)); // a day's dollars, rounded to cents
+  assert.deepEqual(r.board.tokens, [[day(NOW), "claude", 7000, 0.02, 1]]); // a day's dollars, rounded to cents; 1: some tokens have no price
 });
 
 test("a model nobody priced: tokens only, dollars and kinds are null", async () => {
   const h = house();
   chat(h, id(2), [user(NOW - 30 * MIN, "Mystery"), reply(NOW - 10 * MIN, "a", { model: "some-new-model" })]);
   const c = byTitle(await run(h), "Mystery");
-  assert.deepEqual([c.tok, c.usd, c.use, c.own], [1500, null, null, [1500, null]]);
+  assert.deepEqual([c.tok, c.usd, c.use, c.own, c.part], [1500, null, null, [1500, null], undefined]);
 });
 
 test("which project: the person's move, the app's section, who started it, the repository or folder, One-offs", async () => {
@@ -301,4 +303,81 @@ test("a later look with nothing new is fast, and the first look reads in pieces"
   const r2 = await run(h, { state: st });
   assert.equal(byTitle(r2, "huge").tok, 3000);
   assert.ok(process.memoryUsage().rss - rss < 150 << 20, "no more than a few chunks held");
+});
+
+test("small amounts are never sent as 0, and a partial total says so in every place it appears", async () => {
+  const h = house();
+  chat(h, id(1101), [user(NOW - 30 * MIN, "tiny"), reply(NOW - 5 * MIN - 2000, "a", { usage: { input_tokens: 10, output_tokens: 0 } }), reply(NOW - 5 * MIN - 1000, "b", { model: "some-new-model" })]);
+  const st = state();
+  const r = await run(h, { state: st });
+  const c = byTitle(r, "tiny");
+  const p = c.p;
+  assert.deepEqual([c.usd, c.part, ev(r, id(1101)).part], [0.0001, 1, 1]); // 10 tokens cost less than 0.0001, and it is not 0
+  assert.deepEqual(r.live.spent[p].all, [1510, 0.0001, 1]);
+  assert.deepEqual(c.minpart.map((x, i) => [i, x]).filter(([, x]) => x), [[9, 1]]); // the minute with both kinds
+  assert.deepEqual(r.board.tokens, [[day(NOW), "claude", 1510, 0.0001, 1]]);
+  assert.deepEqual(r.live.spent[p].models.map((m) => m.slice(0, 3)), [["claude-sonnet-5-5", 10, 0.0001], ["some-new-model", 1500, null]]);
+  // the same state written by the version before: only [tokens, dollars] per model and day
+  const old = JSON.parse(JSON.stringify(st));
+  rmSync(join(h, ".claude/projects/-x", id(1101) + ".jsonl"));
+  const gone = await run(h, { state: old });
+  assert.deepEqual(gone.live.spent[p].all, [1510, 0.0001, 1]);
+  assert.deepEqual(gone.board.tokens, r.board.tokens);
+});
+
+test("a reply raised in place, with the same number of records, still reaches the ledger", async () => {
+  const h = house();
+  const file = join(h, ".claude/projects/-x", id(1201) + ".jsonl");
+  chat(h, id(1201), [user(NOW - 30 * MIN, "grows"), reply(NOW - 20 * MIN, "a", { usage: { input_tokens: 1000, output_tokens: 100 } })]);
+  const st = state();
+  const first = await run(h, { state: st });
+  const p = first.board.projects[0].id;
+  assert.equal(first.live.spent[p].all[0], 1100);
+  writeFileSync(file, readFileSync(file, "utf8") + jl([reply(NOW - 19 * MIN, "a", { usage: { input_tokens: 1000, output_tokens: 900 } })]));
+  const second = await run(h, { state: st }); // same state object: the collector remembers what it entered
+  assert.equal(byTitle(second, "grows").tok, 1900);
+  assert.equal(second.live.spent[p].all[0], 1900);
+  rmSync(file);
+  assert.equal((await run(h, { state: JSON.parse(JSON.stringify(st)) })).live.spent[p].all[0], 1900);
+});
+
+test("a pinned chat keeps a card after its window and after its file is deleted, and loses it when unpinned", async () => {
+  const h = house();
+  chat(h, id(1301), [user(NOW - 30 * MIN, "keep this"), reply(NOW - 20 * MIN, "a")]);
+  chat(h, id(1302), [user(NOW - 30 * MIN, "not pinned"), reply(NOW - 20 * MIN, "b")]);
+  const pins = [{ k: "chat", id: sha(id(1301)), size: "small" }, { k: "project", id: "one-offs" }];
+  const st = state();
+  const near = await collect({ home: h, now: NOW, state: st, prefs: { pins } });
+  assert.deepEqual(near.board.pinned, []); // it is on live.chats
+  const later = NOW + 5 * DAY; // outside the 3 hours and the 8 days of the board
+  const away = await collect({ home: h, now: later, state: JSON.parse(JSON.stringify(st)), prefs: { pins } });
+  assert.deepEqual(away.live.chats, []);
+  const card = { id: sha(id(1301)), title: "keep this", p: near.live.chats[0].p, tool: "claude", last: NOW - 20 * MIN, tok: 1500, usd: 0.007 };
+  assert.deepEqual(away.board.pinned, [card]);
+  rmSync(join(h, ".claude/projects/-x", id(1301) + ".jsonl"));
+  const gone = await collect({ home: h, now: later + 30 * DAY, state: JSON.parse(JSON.stringify(st)), prefs: { pins } });
+  assert.deepEqual(gone.board.pinned, [card]);
+  const unpinned = await collect({ home: h, now: later, state: st, prefs: { pins: [] } });
+  assert.deepEqual([unpinned.board.pinned, st.pins], [[], {}]);
+});
+
+test("a helper kept in the 60 rows hangs on the nearest parent that is there, not one that was cut off", async () => {
+  const h = house();
+  chat(h, id(1401), [user(NOW - 60 * MIN, "boss"), reply(NOW - 1 * MIN, "r")], { quiet: false });
+  age(join(h, ".claude/projects/-x", id(1401) + ".jsonl"), 10000);
+  const sub = join(h, ".claude/projects/-x", id(1401), "subagents");
+  const helper = (n, at, up) => {
+    put(join(sub, `agent-${n}.jsonl`), jl([reply(at, "h" + n)]));
+    put(join(sub, `agent-${n}.meta.json`), JSON.stringify({ description: "helper " + n, finished: true, parentAgentId: up }));
+  };
+  helper("P", NOW - 9 * MIN, "G"); // oldest: cut off by the 60-row limit
+  for (let i = 1; i <= 61; i++) helper("F" + i, NOW - 8 * MIN + i * 1000);
+  helper("G", NOW - 7 * MIN);
+  helper("C", NOW - 1 * MIN, "P");
+  const rows = byTitle(await run(h), "boss").helpers;
+  assert.equal(rows.length, 60);
+  const by = new Map(rows.map((x) => [x.id, x]));
+  assert.equal(by.has(sha(id(1401) + "P")), false);
+  assert.equal(by.get(sha(id(1401) + "C")).up, sha(id(1401) + "G"));
+  assert.equal(rows.every((x) => x.up === null || by.has(x.up)), true);
 });

@@ -4,6 +4,7 @@ const MIN = 60e3;
 const DAY = 864e5;
 const OPUS = "claude-opus-5-6";
 const GPT = "gpt-6.3-astra";
+const GEM = "gemini-3-pro"; // the one model the price list does not know: what it used has tokens and no dollars
 const iso = (ms) => new Date(ms).toISOString().slice(0, 10);
 const noise = (s, i) => {
   let h = 2166136261;
@@ -17,6 +18,7 @@ const PROJECTS = [
   { id: "shop", name: "Corner shop", hue: 2 },
   { id: "one-offs", name: "One-offs", hue: 0 },
 ];
+const unknown = (tok) => Math.round(tok * 0.35); // of an Antigravity day, the tokens that have no price
 const price = (tok, model) => +(tok * (/^gpt/.test(model) ? 0.52e-6 : 0.73e-6)).toFixed(4);
 const prefs = (pins = []) => ({ v: 1, at: 0, open: "now", dollars: true, pins, projects: {}, chats: {} });
 const TOOLS = ["claude", "codex", "antigravity"].map((id) => ({ id, found: true, error: null }));
@@ -41,9 +43,9 @@ function build(now, kind) {
     return {
       id, p, t, tool: o.tool ?? "claude", link: o.tool && o.tool !== "claude" ? null : "https://claude.ai/code/demo",
       up: o.up ?? null, run, start: ago(o.since ?? 70), ran: run ? (o.since ?? 70) * 60 : 0, last: ago(run ? 0.3 : o.ended ?? 30),
-      steps: o.steps ?? null, help: helpers.length, tok, usd: price(own, model) + helpers.reduce((s, h) => s + h.usd, 0),
-      own: [own, price(own, model)], use: [Math.round(own * 0.002), Math.round(own * 0.05), Math.round(own * 0.93), Math.round(own * 0.018), 0.01, 0.2, 0.4, 0.1],
-      min, minusd: min.map((v) => price(v, model)), model, helpers,
+      steps: o.steps ?? null, help: helpers.length, tok, usd: o.free ? null : price(own, model) + helpers.reduce((s, h) => s + h.usd, 0),
+      own: [own, o.free ? null : price(own, model)], use: [Math.round(own * 0.002), Math.round(own * 0.05), Math.round(own * 0.93), Math.round(own * 0.018), 0.01, 0.2, 0.4, 0.1],
+      min, minusd: min.map((v) => (o.free ? 0 : price(v, model))), model, helpers,
     };
   };
   const ev = (id, p, daysBack, hour, k, t, o = {}) => {
@@ -55,28 +57,32 @@ function build(now, kind) {
   const tokens = days.flatMap((d, i) => ["claude", "codex", "antigravity"].map((tool, j) => {
     // today is a fixed 38M, so the same demo adds up on any date
     const tok = i === 13 ? [26e6, 9e6, 3e6][j] : Math.round((j === 0 ? 40e6 : j === 1 ? 22e6 : 6e6) * (0.3 + noise(tool + d, i) * 1.4));
-    return [d, tool, tok, price(tok, tool === "codex" ? GPT : OPUS)];
+    return tool === "antigravity" ? [d, tool, tok, price(tok - unknown(tok), OPUS), 1] : [d, tool, tok, price(tok, tool === "codex" ? GPT : OPUS)];
   }));
   // What the projects used adds up to the days: today is the last row of `tokens`, the week the last seven rows. The part each project
-  // takes is fixed; the last one takes what is left, so the sum is exact.
+  // takes is fixed; the last one takes what is left, so the sum is exact. One-offs holds the Antigravity tokens with no price, so it is
+  // the one project that is partly priced: the others keep the dollars they would have, and One-offs takes what the days really hold.
   const SHARE = { kites: 42, lighthouse: 26, shed: 17, shop: 9, "one-offs": 6 };
   const spentOf = (ids) => {
-    const total = (from) => tokens.filter((r) => r[0] >= iso(now - from * DAY)).reduce((t, r) => [t[0] + r[2], t[1] + r[3]], [0, 0]);
+    const rows = (from) => tokens.filter((r) => r[0] >= iso(now - from * DAY));
     const all = ids.reduce((t, id) => t + SHARE[id], 0);
+    const part = ids.at(-1) === "one-offs";
     const cut = (from) => {
-      const [T, U] = total(from);
+      const T = rows(from).reduce((t, r) => t + r[2], 0), U = rows(from).reduce((t, r) => t + r[3], 0);
+      const full = part ? rows(from).reduce((t, r) => t + price(r[2], r[1] === "codex" ? GPT : OPUS), 0) : U;
       let t = 0, u = 0;
       return ids.map((id, i) => {
         const last = i === ids.length - 1;
-        const a = last ? T - t : Math.round((T * SHARE[id]) / all), b = last ? +(U - u).toFixed(4) : +((U * SHARE[id]) / all).toFixed(4);
+        const a = last ? T - t : Math.round((T * SHARE[id]) / all), b = last ? +(U - u).toFixed(4) : +((full * SHARE[id]) / all).toFixed(4);
         t += a; u += b;
-        return [a, b];
+        return last && part ? [a, b, 1] : [a, b];
       });
     };
     const today = cut(0), week = cut(6);
     return Object.fromEntries(ids.map((id, i) => {
       const m = (f, model) => [model, Math.round(week[i][0] * 9 * f), +(week[i][1] * 9 * f).toFixed(4)];
-      return [id, { since: iso(now - 70 * DAY), today: today[i], week: week[i], all: [week[i][0] * 9, +(week[i][1] * 9).toFixed(4)], models: [m(0.62, OPUS), m(0.38, GPT)] }];
+      const some = week[i][2]; // the partly priced one has a third model, with tokens and no dollars
+      return [id, { since: iso(now - 70 * DAY), today: today[i], week: week[i], all: [week[i][0] * 9, +(week[i][1] * 9).toFixed(4), ...(some ? [1] : [])], models: some ? [m(0.4, OPUS), m(0.25, GPT), [GEM, Math.round(week[i][0] * 9 * 0.35), null]] : [m(0.62, OPUS), m(0.38, GPT)] }];
     }));
   };
   const link = "https://claude.ai/code/demo";
@@ -86,7 +92,7 @@ function build(now, kind) {
   if (kind === "empty") return empty(TOOLS);
   if (kind === "notools") return empty(TOOLS.map((t) => ({ ...t, found: false })));
 
-  let chats = [], jobs = [], events = [], asks = [], spent = {}, projects = PROJECTS, pins = [];
+  let chats = [], jobs = [], events = [], asks = [], spent = {}, projects = PROJECTS, pins = [], idle = [];
   const quietEvents = () => [
     ev("q1", "shop", 0, 8, "done", "Write the price cards for the shop window", { line: "Twelve cards, one per kind of string, with a small kite drawn on each.", link }),
     ev("q2", "kites", 1, 15, "done", "Compare three tail ribbons", { line: "The red satin ribbon flies straighter and costs the least.", link }),
@@ -124,7 +130,7 @@ function build(now, kind) {
     const kite3 = chat("kite3", "kites", "Chart the best kite days this month", { tool: "codex", model: GPT, since: 33, per: 9, up: "kite1" });
     const light1 = chat("light1", "lighthouse", "Print the lighthouse poster", { steps: [1, 4, "Choose the paper"], since: 41, per: 36, tok: 2.3e6, helpers: [bump("lh1", "light1", "Compare three printers", { model: GPT, since: 12 }), bump("lh2", "light1", "Check the paper sizes", { model: GPT, since: 10 })] });
     const shed1 = chat("shed1", "shed", "Plan the shelves for the garden shed", { tool: "codex", model: GPT, since: 18, per: 28, steps: [2, 3, "Mark the drill holes"] });
-    const ag1 = chat("ag1", "one-offs", "Sort the seed packets by month", { tool: "antigravity", model: "gemini-3-pro", since: 12, per: 6 });
+    const ag1 = chat("ag1", "one-offs", "Sort the seed packets by month", { tool: "antigravity", model: GEM, since: 12, per: 6, free: true });
     const shop1 = chat("shop1", "shop", "Write the price cards for the shop window", { run: false, ended: 47, since: 95, tok: 1.1e6 });
     const old1 = chat("one1", "one-offs", "What is a good glue for wet cloth?", { run: false, ended: 130, since: 150, tok: 800e3, tool: "codex", model: GPT });
     chats = [kite1, kite2, kite3, light1, shed1, ag1, shop1, old1];
@@ -140,11 +146,15 @@ function build(now, kind) {
       { k: "chat", id: "light1", size: "big", name: "Print the lighthouse poster", hue: 5 },
       { k: "project", id: "shop", size: "small", name: "Corner shop", hue: 2 },
       { k: "project", id: "shed", size: "small", name: "Garden shed", hue: 6 },
+      { k: "chat", id: "old2", size: "small", name: "Choose the lighthouse colours", hue: 5 },
     ];
+    // pinned, and not at work for a month: the computer keeps what it knows of it
+    idle = [{ id: "old2", title: "Choose the lighthouse colours", p: "lighthouse", tool: "claude", last: ago(31 * 24 * 60), tok: 1.4e6, usd: price(1.4e6, OPUS) }];
     if (kind === "long") {
       const long = (s) => `${s} for the very long afternoon when nothing fits on one line and the words keep going well past the edge of any phone screen`;
       projects = PROJECTS.map((p) => ({ ...p, name: p.id === "one-offs" ? p.name : long(p.name) }));
       for (const c of [...chats, ...jobs, ...events, ...asks]) c.t = long(c.t);
+      for (const c of idle) c.title = long(c.title);
       for (const c of events) c.line = long("One long sentence about what was done");
       for (const a of asks) a.q = long("A question that goes on and on");
       pins = pins.map((p) => ({ ...p, name: long(p.name) }));
@@ -155,7 +165,7 @@ function build(now, kind) {
     ...base,
     prefs: prefs(pins),
     live: { v: 1, at: now - 4e3, seen: true, chats, jobs, spent },
-    board: { v: 1, at: now - 4e3, tz: "UTC", projects: projects.map((p) => ({ ...p, last: last(p.id) })), events, asks, tokens, priced: iso(now - 20 * DAY), tools: TOOLS },
+    board: { v: 1, at: now - 4e3, tz: "UTC", projects: projects.map((p) => ({ ...p, last: last(p.id) })), events, asks, tokens, pinned: idle, priced: iso(now - 20 * DAY), tools: TOOLS },
   };
 }
 

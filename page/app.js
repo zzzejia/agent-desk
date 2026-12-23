@@ -6,9 +6,10 @@ import { M, blank, chartPaths, esc, fixPrefs, flowing, liveKey, liveText, mainHT
 const $ = (s, r = document) => r.querySelector(s);
 const KEY = "desk.k", // the key K, base64url: only on this phone
   COPY = "desk.copy", // the last answer, for an instant start; dropped after 14 days
+  NOHINT = "desk.nohint", // the home-screen tip was closed for good
   KEEP = 14 * 864e5;
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
-const ui = { view: null, conn: "loading", copyAt: 0, sheet: null, chip: "", moving: null, renaming: null, saveErr: null, note: "", retry: false, pasteErr: "" };
+const ui = { view: null, conn: "loading", copyAt: 0, sheet: null, chip: "", moving: null, renaming: null, saveErr: null, note: "", retry: false, pasteErr: "", copy: "", link: "", tab: false, app: false, nohint: false };
 let D = null, // the newest answer: { plain, now, live, board, prefs, phone }
   got = 0, // this device's clock when D.now was right
   K = null, // { box, door }
@@ -26,7 +27,7 @@ class WrongKey extends Error {}
 class Starting extends Error {}
 class Waiting extends Error {}
 
-// ---- the key: from the address, or the cookie, or what this phone kept
+// ---- the key: from the address, or what this device kept. It never goes into a cookie: a cookie is sent to the Worker.
 const standalone = () => navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
 /** Takes the key out of a pasted link or a bare key. Returns false when it is not a key of 32 bytes. */
 async function setKey(text) {
@@ -43,18 +44,8 @@ async function setKey(text) {
 }
 async function takeKey() {
   const frag = new URLSearchParams(location.hash.slice(1)).get("k");
-  let text = frag || localStorage.getItem(KEY);
-  if (frag) {
-    history.replaceState(null, "", location.pathname + location.search); // the key does not stay in the address bar
-    // a home-screen app on iPhone does not get this phone's storage, only cookies: leave the key there for an hour
-    if (!standalone()) document.cookie = `k=${frag}; Path=/; Max-Age=3600; Secure; SameSite=Strict`;
-  } else if (!text) {
-    const m = /(?:^|; )k=([^;]+)/.exec(document.cookie);
-    if (m) {
-      text = m[1];
-      document.cookie = "k=; Path=/; Max-Age=0; Secure; SameSite=Strict";
-    }
-  }
+  if (frag) history.replaceState(null, "", location.pathname + location.search); // the key does not stay in the address bar
+  const text = frag || localStorage.getItem(KEY);
   if (text) await setKey(text);
 }
 
@@ -218,8 +209,8 @@ function pairScreen() {
   const wrong = ui.conn === "wrongkey";
   say(
     wrong ? "This phone’s key does not open your data." : "This phone is not paired yet.",
-    `${wrong ? "The key was changed or is wrong. " : ""}On your computer run <code>agent-desk phone</code> and scan the code it shows with this phone’s camera. Or paste your link here.`,
-    `<form class="paste" data-paste><label class="small" for="link">Your link</label><input id="link" name="link" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://…/#k=…"><button class="btn primary">Pair this phone</button>${ui.pasteErr ? `<p class="err" role="alert">${esc(ui.pasteErr)}</p>` : ""}</form>`,
+    `${wrong ? "The key was changed or is wrong. " : ""}${ui.app && iOS ? "Open this page in Safari, tap Copy link, then come back here and tap Paste link. If Safari is not paired either, run <code>agent-desk phone</code> on your computer and scan the code it shows." : "On your computer run <code>agent-desk phone</code> and scan the code it shows with this phone’s camera. Or paste your link here."}`,
+    `<form class="paste" data-paste><button type="button" class="btn primary" data-do="paste" data-f="paste">Paste link</button><label class="small" for="link">Or put the link in here</label><input id="link" name="link" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://…/#k=…"><button class="btn">Pair this phone</button>${ui.pasteErr ? `<p class="err" role="alert">${esc(ui.pasteErr)}</p>` : ""}</form>`,
   );
 }
 function update() {
@@ -341,6 +332,9 @@ document.addEventListener("click", (ev) => {
     scrollTo(0, 0);
   } else if ("chip" in d) (ui.chip = d.chip), update();
   else if (d.sheet) openSheet(d.sheet, d.id);
+  else if (d.do === "copylink") copyLink();
+  else if (d.do === "hidetip") (ui.nohint = true), store(NOHINT, "1"), update();
+  else if (d.do === "paste") pasteLink();
   else if (d.do === "retry") (ui.saveErr = null), (ui.retry = false), D && D.prefs.at ? save() : cycle();
   else if (d.do === "moving" || d.do === "renaming") {
     const key = d.do;
@@ -349,6 +343,45 @@ document.addEventListener("click", (ev) => {
     if (ui.renaming) $("#rn")?.select();
   } else if (DO[d.do]) change((p) => DO[d.do](p, d));
 });
+const store = (k, v) => {
+  try {
+    localStorage.setItem(k, v);
+  } catch {} // a closed store only means the tip comes back
+};
+/** The link that pairs another copy of this page, with the key after the #. It goes to the clipboard, never to the Worker. */
+async function copyLink() {
+  const link = location.origin + location.pathname + "#k=" + localStorage.getItem(KEY);
+  try {
+    await navigator.clipboard.writeText(link);
+    Object.assign(ui, { copy: "ok", link: "" });
+  } catch {
+    Object.assign(ui, { copy: "fail", link }); // refused: the link is shown in a field to copy by hand
+  }
+  update();
+  if (ui.copy === "fail") ($("#sheet").open ? $("#sheet") : $("main")).querySelector(".lk")?.select();
+}
+/** Pairs with a link, and says in plain words when it cannot. */
+async function tryLink(text) {
+  if (await setKey(text)) return (ui.pasteErr = ""), (ui.conn = "loading"), cycle();
+  ui.pasteErr = text.trim() ? "That does not look like a link from agent-desk phone. Scan the code again, or copy the whole link." : "Nothing was pasted. Copy your link first, then tap Paste link. Or press and hold in the field and tap Paste.";
+  showErr();
+}
+function showErr() {
+  const f = $("[data-paste]");
+  f.querySelector(".err")?.remove();
+  f.insertAdjacentHTML("beforeend", `<p class="err" role="alert">${esc(ui.pasteErr)}</p>`);
+}
+async function pasteLink() {
+  let text;
+  try {
+    text = await navigator.clipboard.readText();
+  } catch {
+    ui.pasteErr = "Your phone did not let Desk read what you copied. Press and hold in the field below, tap Paste, then tap Pair this phone.";
+    showErr();
+    return $("#link").focus();
+  }
+  tryLink(text);
+}
 document.addEventListener("submit", async (ev) => {
   ev.preventDefault();
   const f = ev.target;
@@ -360,9 +393,7 @@ document.addEventListener("submit", async (ev) => {
       name ? (o.name = name) : delete o.name; // empty puts the first name back
     });
   } else if ("paste" in f.dataset) {
-    ui.pasteErr = (await setKey(new FormData(f).get("link"))) ? "" : "That does not look like a link from agent-desk phone. Scan the code again, or copy the whole link.";
-    if (!ui.pasteErr) Object.assign(ui, { conn: "loading" });
-    ui.pasteErr ? (f.querySelector(".err")?.remove(), f.insertAdjacentHTML("beforeend", `<p class="err" role="alert">${esc(ui.pasteErr)}</p>`)) : cycle();
+    tryLink(new FormData(f).get("link"));
   }
 });
 document.addEventListener("visibilitychange", () => (document.hidden ? clearTimeout(timer) : cycle()));
@@ -371,6 +402,12 @@ addEventListener("pageshow", (e) => e.persisted && cycle());
 
 // ---- start: the key, the saved copy, then the network
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+const iOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1); // iPadOS says it is a Mac
+ui.app = standalone();
+ui.tab = iOS && !ui.app; // a browser tab on iPhone or iPad: the home-screen app will not get this key by itself
+try {
+  ui.nohint = localStorage.getItem(NOHINT) === "1";
+} catch {}
 await takeKey();
 const copy = readCopy();
 if (copy && (copy.d.plain || K)) {

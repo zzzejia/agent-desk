@@ -109,9 +109,10 @@ const check = (name, ok, detail = "") => {
 };
 const browser = await chromium.launch({ channel: "chrome", headless: true });
 const SIZES = { phone: [390, 844], narrow: [320, 640], wide: [1200, 900] };
-async function open(srv, { size = "phone", scheme = "dark", path = "/", sw = false, quiet = /^$/, ctxOpts = {} } = {}) {
+async function open(srv, { size = "phone", scheme = "dark", path = "/", sw = false, quiet = /^$/, ctxOpts = {}, init } = {}) {
   const [width, height] = SIZES[size];
   const ctx = await browser.newContext({ viewport: { width, height }, colorScheme: scheme, deviceScaleFactor: size === "wide" ? 1 : 2, isMobile: size !== "wide", hasTouch: size !== "wide", serviceWorkers: sw ? "allow" : "block", ...ctxOpts });
+  if (init) await ctx.addInitScript(init);
   const page = await ctx.newPage();
   page.errors = [];
   const note = (t) => !quiet.test(t) && page.errors.push(t);
@@ -208,7 +209,7 @@ if (want(3)) {
   // move it up and down
   await page.click('.sheet [data-do="up"]');
   const order = (await names()).map((t) => t.split(" ")[0]);
-  check("move up: it stands one place earlier", order.indexOf("Beacon") === order.indexOf("Garden") - 1 && order.indexOf("Beacon") === 3, order.join(","));
+  check("move up: it stands one place earlier", order.indexOf("Beacon") === order.indexOf("Choose") - 1 && order.indexOf("Beacon") === 4, order.join(","));
   await page.keyboard.press("Escape");
   // pin a chat from its opened row, make it big
   await page.click('summary[data-f="n:ag1"]');
@@ -329,7 +330,7 @@ if (want(4)) {
   }
 }
 
-// ---- 5. the locked page: the key from the address, a wrong key, no key, a pasted link, the cookie, the saved copy
+// ---- 5. the locked page: the key from the address, a wrong key, no key, a pasted link, the saved copy
 if (want(5)) {
   const K = randomBytes(32);
   const link = `#k=${b64url(K)}`;
@@ -339,11 +340,12 @@ if (want(5)) {
   check("locked: unlocks with the right key", (await text(page)).includes("at work") && (await text(page)).includes("Kite lab"));
   check("locked: the key is gone from the address bar", await page.evaluate(() => location.hash === "" && !location.href.includes("k=")));
   check("locked: the key stays on the phone for next time", await page.evaluate(() => !!localStorage.getItem("desk.k")));
-  check("locked: the cookie for a home-screen app is set for a browser tab", (await page.ctx.cookies()).some((c) => c.name === "k"));
+  check("locked: the key is in no cookie, because a cookie is sent to the Worker", !(await page.ctx.cookies()).length && (await page.evaluate(() => document.cookie)) === "");
   await audit(page, "locked Now");
   await shot(page, "locked-now");
   await page.click('[data-sheet="settings"]');
-  check("locked: settings says how to use the home screen", /Add to Home Screen/.test(await page.innerText("#sheet")));
+  const st = await page.innerText("#sheet");
+  check("locked: settings says where the key is, and where the page comes from", /never sent to your Worker/.test(st) && /delivered by your own Worker at Cloudflare/.test(st) && !/hour/.test(st), st.slice(-300));
   await page.keyboard.press("Escape");
   // a change is locked again for the Worker
   await page.click('.trees .proj[data-p="one-offs"] > .phead');
@@ -395,14 +397,6 @@ if (want(5)) {
     check(`${name}: fills in by itself`, (await text(early)).includes("Kite lab"));
     await early.ctx.close();
   }
-  // the cookie of the browser tab, for the home-screen app
-  const home = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: "block" });
-  await home.addCookies([{ name: "k", value: b64url(K), url: srv.origin }]);
-  const hp = await home.newPage();
-  await hp.goto(srv.origin + "/");
-  await hp.waitForSelector(".top");
-  check("the home-screen app takes the key from the cookie and deletes it", (await text(hp)).includes("Kite lab") && !(await home.cookies()).some((c) => c.name === "k"));
-  await home.close();
   srv.close();
 }
 
@@ -504,6 +498,235 @@ if (want(8)) {
   await shot(p3, "now-all-pinned");
   await p3.ctx.close();
   all.close();
+}
+
+
+// ---- 9. the home screen on iPhone and iPad: the key goes there by hand, never in a cookie
+const IOS = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1";
+const ANDROID = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36";
+const CLIP = ["clipboard-read", "clipboard-write"];
+if (want(9)) {
+  const K = randomBytes(32), key = b64url(K), link = `#k=${key}`;
+  const srv = await serve({ K });
+  const strip = (page) => page.locator(".tip").count();
+  for (const [size, scheme] of [["phone", "dark"], ["phone", "light"], ["narrow", "dark"]]) {
+    const page = await open(srv, { size, scheme, path: "/" + link, ctxOpts: { userAgent: IOS, permissions: CLIP } });
+    await settle(page, 700);
+    const tag = `iPhone ${size} ${scheme}`;
+    const t = await page.innerText(".tip").catch(() => "");
+    check(`${tag}: a paired browser tab shows the home-screen strip on Now`, /Put it on your home screen/.test(t) && /Copy link/.test(t) && /Share/.test(t) && /Add to Home Screen/.test(t) && /tap Paste/.test(t), t);
+    check(`${tag}: no word about an hour`, !/hour/.test(await text(page)));
+    await shot(page, `tip-now-${size}-${scheme}`);
+    await audit(page, `${tag} strip on Now`);
+    await page.click('[data-view="days"]');
+    check(`${tag}: the strip is on Days too`, (await strip(page)) === 1);
+    await shot(page, `tip-days-${size}-${scheme}`);
+    await audit(page, `${tag} strip on Days`);
+    await page.ctx.close();
+  }
+  // Copy link copies the pairing link, and says so
+  const a = await open(srv, { path: "/" + link, ctxOpts: { userAgent: IOS, permissions: CLIP } });
+  await settle(a, 500);
+  await a.click('.tip [data-do="copylink"]');
+  await a.waitForSelector(".tip:has-text('Link copied')");
+  const copied = await a.evaluate(() => navigator.clipboard.readText());
+  check("Copy link: the clipboard holds the address and #k=key", copied === `${srv.origin}/${link}`, copied.replace(key, "<key>"));
+  check("Copy link: it says the link is copied, and the key is not shown on the page", /Link copied/.test(await text(a)) && !(await a.content()).includes(key));
+  check("the key is in no cookie", !(await a.ctx.cookies()).length && (await a.evaluate(() => document.cookie)) === "");
+  await shot(a, "tip-copied");
+  // closed for good, and the steps stay in Settings
+  await a.click('.tip [data-do="hidetip"]');
+  check("the strip closes", (await strip(a)) === 0);
+  await a.reload();
+  await a.waitForSelector(".top");
+  check("closed for good: still gone after a reload", (await strip(a)) === 0);
+  await a.click('[data-sheet="settings"]');
+  const st = await a.innerText("#sheet");
+  check("Settings keeps the steps and the button", /Tap Copy link/.test(st) && /Add to Home Screen/.test(st) && /tap Paste/.test(st) && (await a.locator('#sheet [data-do="copylink"]').count()) === 1, st.slice(-420));
+  check("Settings is true about where the page comes from", /never sent to your Worker/.test(st) && /delivered by your own Worker at Cloudflare/.test(st) && !/hour/.test(st));
+  await shot(a, "tip-settings");
+  await audit(a, "iPhone settings with the steps");
+  await a.ctx.close();
+  // copying refused: the link is in a selected read-only field
+  const r = await open(srv, { path: "/" + link, ctxOpts: { userAgent: IOS } });
+  await r.evaluate(() => { navigator.clipboard.writeText = () => Promise.reject(new DOMException("no", "NotAllowedError")); });
+  await r.click('.tip [data-do="copylink"]');
+  await r.waitForSelector(".tip .lk");
+  const f = await r.evaluate(() => { const i = document.querySelector(".tip .lk"); return { ro: i.readOnly, v: i.value, sel: i.selectionEnd - i.selectionStart === i.value.length && i.value.length > 0 }; });
+  check("copy refused: the link shows in a read-only field, selected", f.ro && f.sel && f.v === `${srv.origin}/${link}`, f.v.replace(key, "<key>"));
+  check("copy refused: it says so in plain words", /did not allow copying/.test(await r.innerText(".tip")));
+  await shot(r, "tip-refused");
+  await audit(r, "iPhone copy refused");
+  await r.ctx.close();
+  // no strip: Android, a computer, the home-screen app, and a page that is not locked
+  const none = [["Android", { userAgent: ANDROID }, srv], ["a computer", {}, srv], ["the home-screen app", { userAgent: IOS }, srv, () => Object.defineProperty(navigator, "standalone", { value: true })]];
+  for (const [name, o, sv, init] of none) {
+    const p = await open(sv, { path: "/" + link, ctxOpts: o, init });
+    check(`${name}: no home-screen strip`, (await strip(p)) === 0);
+    await p.click('[data-sheet="settings"]');
+    const s2 = await p.innerText("#sheet");
+    check(`${name}: Settings has no iPhone steps`, !/Tap Copy link/.test(s2) && /never sent to your Worker/.test(s2), s2.slice(-200));
+    if (init) check(`${name}: Settings says it is on the home screen`, /from the home screen/.test(s2));
+    await p.ctx.close();
+  }
+  const plainSrv = await serve();
+  const pl = await open(plainSrv, { ctxOpts: { userAgent: IOS } });
+  check("a page from the computer itself: no strip", (await strip(pl)) === 0);
+  await pl.ctx.close();
+  plainSrv.close();
+
+  // the not-paired screen: Paste link above the field
+  const np = await open(srv, { size: "phone", ctxOpts: { userAgent: IOS, permissions: CLIP }, quiet: /status of 401/ });
+  const order = await np.evaluate(() => { const b = document.querySelector('[data-do="paste"]'), i = document.querySelector("#link"); return b && i && b.getBoundingClientRect().bottom <= i.getBoundingClientRect().top; });
+  check("not paired: a Paste link button stands above the field", order === true);
+  check("not paired: it does not tell a browser tab to go to Safari", !/Open this page in Safari/.test(await text(np)));
+  await shot(np, "paste-screen");
+  await audit(np, "not paired with Paste link");
+  await np.evaluate((l) => { navigator.clipboard.readText = () => Promise.resolve(l); }, `https://phone.example.com/${link}`);
+  await np.click('[data-do="paste"]');
+  await np.waitForSelector(".top");
+  check("Paste link: the copied link pairs the phone, and no cookie is made", (await text(np)).includes("Kite lab") && !(await np.ctx.cookies()).length);
+  await np.ctx.close();
+  // pasting refused, empty, or something else
+  for (const [name, read, says] of [["refused", () => Promise.reject(new DOMException("no", "NotAllowedError")), /did not let Desk read what you copied/], ["empty", () => Promise.resolve("  "), /Nothing was pasted/], ["not a link", () => Promise.resolve("hello"), /does not look like a link/]]) {
+    const q = await open(srv, { ctxOpts: { userAgent: IOS }, quiet: /status of 401/ });
+    await q.evaluate((src) => { navigator.clipboard.readText = new Function("return (" + src + ")")(); }, read.toString());
+    await q.click('[data-do="paste"]');
+    await q.waitForSelector(".err");
+    check(`Paste link ${name}: plain words, and the field is there to use`, says.test(await q.innerText(".err")) && (await q.locator("#link").count()) === 1, await q.innerText(".err"));
+    if (name === "refused") check("Paste link refused: the field has the focus", await q.evaluate(() => document.activeElement.id === "link"));
+    await q.ctx.close();
+  }
+  // opened from the home screen without a key: go to Safari
+  const hs = await open(srv, { ctxOpts: { userAgent: IOS }, init: () => Object.defineProperty(navigator, "standalone", { value: true }), quiet: /status of 401/ });
+  const h = await text(hs);
+  check("home screen, not paired: says open in Safari, tap Copy link, come back and tap Paste", /Open this page in Safari, tap Copy link, then come back here and tap Paste link/.test(h) && !/hour/.test(h), h.slice(0, 260));
+  await shot(hs, "paste-home-screen");
+  await audit(hs, "home screen not paired");
+  await hs.ctx.close();
+  srv.close();
+}
+
+// ---- 10. pins on Days, quiet pinned chats, ≥ and < $0.01, "7 days" on folded rows, the demo that adds up
+if (want(10)) {
+  const names = (page, root) => page.locator(`${root} .pins .card`).evaluateAll((l) => l.map((c) => c.querySelector(".cname, .phead b, .lbody b").textContent));
+  for (const [size, scheme] of [["phone", "dark"], ["phone", "light"], ["narrow", "dark"], ["narrow", "light"], ["wide", "dark"], ["wide", "light"]]) {
+    const srv = await serve();
+    const page = await open(srv, { size, scheme });
+    await settle(page);
+    const now = await names(page, ".v-now");
+    await page.click('[data-view="days"]');
+    await settle(page, 300);
+    const days = await names(page, ".v-days");
+    check(`Days ${size} ${scheme}: the same pins, in the same order`, now.length >= 5 && now.join("|") === days.join("|"), `${now} / ${days}`);
+    check(`Days ${size} ${scheme}: all small cards, and Pinned comes first`, (await page.locator(".v-days .card.big").count()) === 0 && (await page.locator(".v-days h2").first().innerText()) === "Pinned");
+    await shot(page, `days-pins-${size}-${scheme}`);
+    await audit(page, `Days ${size} ${scheme} with pins`);
+    if (size === "phone" && scheme === "dark") {
+      await page.click('.v-days .card:has-text("Kite lab") .cardb');
+      const a = await page.innerText("#sheet");
+      await page.keyboard.press("Escape");
+      await page.click('[data-view="now"]');
+      await page.click('.v-now .card.big:has-text("Kite lab") .phead');
+      check("a tap on Days opens the same sheet as on Now", a === (await page.innerText("#sheet")) && /Kite lab/.test(a));
+      await page.keyboard.press("Escape");
+    }
+    await page.ctx.close();
+    srv.close();
+  }
+  const bare = await serve({ mutate: (x) => ((x.prefs.pins = []), x) });
+  const b = await open(bare);
+  await b.click('[data-view="days"]');
+  check("Days without pins: nothing extra", (await b.locator(".v-days .pins, .v-days h2:text-is('Pinned')").count()) === 0 && (await b.locator(".v-days h2").first().innerText()) === "Tokens per day");
+  await b.ctx.close();
+  bare.close();
+
+  // a pinned chat that is not at work: a quiet card; one the computer has no record of: its stored name, and it can be unpinned
+  const gone = await serve({ mutate: (x) => (x.prefs.pins.push({ k: "chat", id: "gone", size: "small", name: "A chat from last spring", hue: 4 }), x) });
+  const q = await open(gone);
+  await settle(q);
+  const card = q.locator('.pins .card:has-text("Choose the lighthouse colours")');
+  const c = await card.innerText();
+  check("a quiet pinned chat: title, project, tokens, and when it last ran", /Choose the lighthouse colours/.test(c) && /Lighthouse/.test(c) && /1\.4M/.test(c) && /≈ \$1\.02/.test(c) && /Last ran \w{3} \d+ \w{3} \d\d:\d\d/.test(c), c);
+  check("a quiet pinned chat is not a live row", (await q.locator('summary[data-f="n:old2"]').count()) === 0);
+  await card.scrollIntoViewIfNeeded();
+  await q.evaluate(() => scrollBy(0, -140));
+  await shot(q, "quiet-card");
+  await audit(q, "quiet pinned chat");
+  await card.locator(".cardb").click();
+  const sq = await q.innerText("#sheet");
+  check("its sheet says it is not at work, and can unpin it", /Not at work\. Last ran/.test(sq) && /Lighthouse/.test(sq) && (await q.locator('#sheet [data-do="unpin"]').count()) === 1, sq);
+  await settle(q, 400);
+  await shot(q, "quiet-sheet");
+  await audit(q, "quiet chat sheet");
+  await q.keyboard.press("Escape");
+  const unknown = q.locator('.pins .card:has-text("A chat from last spring")');
+  check("a pin that is in neither list shows its stored name", (await unknown.count()) === 1 && /No work in the last 8 days/.test(await unknown.innerText()));
+  await unknown.locator(".cardb").click();
+  await q.click('#sheet [data-do="unpin"]');
+  await q.keyboard.press("Escape");
+  await q.waitForTimeout(300);
+  check("it can still be unpinned", (await q.locator('.pins .card:has-text("A chat from last spring")').count()) === 0 && gone.puts.length === 1 && !gone.puts[0].pins.some((p) => p.id === "gone"));
+  await q.ctx.close();
+  gone.close();
+
+  // money: ≥ for a partly priced figure, < $0.01 under a cent, no price for none
+  const srv = await serve({ mutate: (x) => ((x.live.spent.shop.today = [5000, 0.0003]), (x.live.spent.shed.today = [7000, 0.0004, 1]), (x.live.spent.kites.today = [9000, null]), x) });
+  const m = await open(srv);
+  await settle(m);
+  const t = await text(m);
+  check("a partly priced project reads ≥, not ≈ or +", /≥ \$0\.78/.test(t) && !/\$\d[\d.,]*\+/.test(t), (t.match(/≥[^\n]*/g) || []).join(" | "));
+  check("the hero's dollars read ≥ when a working chat has no price", /≥ \$[\d.]+ a minute/.test(t));
+  check("under one cent reads < $0.01, never $0.00", /< \$0\.01/.test(t) && !/\$0\.00/.test(t) && !/<\$/.test(t));
+  check("under a cent and partly priced reads > $0, not a false amount", /> \$0/.test(t));
+  check("no price at all still says so", /no price/.test(t));
+  // a minute whose dollars leave out some tokens (minpart) reads ≥ though every minute has some price; the same data without it reads ≈
+  for (const [part, want] of [[1, /≥ \$[\d.]+ a minute/], [0, /≈ \$[\d.]+ a minute/]]) {
+    const mp = await serve({ mutate: (x) => (x.live.chats.concat(x.live.jobs).forEach((c) => c.min && ((c.minusd = c.min.map((v) => v * 1e-6 + 0.01)), (c.minpart = c.min.map(() => part)))), x) });
+    const w = await open(mp);
+    await settle(w);
+    check(`a minute's dollars with minpart ${part} read ${part ? "≥" : "≈"}`, want.test(await text(w)), ((await text(w)).match(/.{0,12}a minute/g) || []).join(" | "));
+    await w.ctx.close();
+    mp.close();
+  }
+  await m.click('[data-sheet="money"]');
+  const ms = await m.innerText("#sheet");
+  check("the money sheet says what ≥ means, and what < $0.01 is", /≥ means at least/.test(ms) && /some of the tokens are from a model with no known price/.test(ms) && /under one cent/.test(ms), ms);
+  check("the money sheet marks the partly priced project's totals", /≥ \$/.test(ms));
+  await settle(m, 400);
+  await shot(m, "money-sheet");
+  await audit(m, "money sheet");
+  await m.keyboard.press("Escape");
+  await m.click('[data-view="days"]');
+  check("Days says ≥ for a day with unpriced tokens", /≥ \$/.test(await text(m)));
+  await m.ctx.close();
+  srv.close();
+
+  // the folded Earlier rows say what their number is
+  for (const size of ["phone", "narrow", "wide"]) {
+    const e = await serve({ kind: "quiet" });
+    const p = await open(e, { size });
+    await settle(p);
+    await p.click('summary[data-f="earlier"]');
+    await settle(p, 300);
+    const rows = (await p.locator(".fold.proj > summary").allInnerTexts()).filter((r) => /≈/.test(r)); // a project with no numbers has no figure to name
+    check(`Earlier ${size}: each row with a number says 7 days`, rows.length === 3 && rows.every((r) => /7 days/.test(r)), rows.join(" | "));
+    if (size !== "wide") await shot(p, `earlier-${size}`);
+    await audit(p, `Earlier ${size}`);
+    await p.ctx.close();
+    e.close();
+  }
+
+  // the demo: one partly priced project, one pinned quiet chat, and rows that still add up
+  const d = demo(Date.now(), "full"), sum = (l) => l.reduce((x, y) => x + y, 0);
+  const spent = Object.entries(d.live.spent), rows = (n) => d.board.tokens.slice(-3 * n);
+  check("the demo has exactly one partly priced project", spent.filter(([, x]) => x.week[2]).map(([id]) => id).join() === "one-offs" && spent.filter(([, x]) => x.today[2] && x.all[2]).length === 1);
+  check("its models include one with tokens and no price", d.live.spent["one-offs"].models.some((x) => x[2] === null && x[1] > 0));
+  check("the demo has a pinned chat that is not at work", d.board.pinned.length === 1 && d.prefs.pins.some((x) => x.k === "chat" && x.id === d.board.pinned[0].id) && !d.live.chats.some((c) => c.id === d.board.pinned[0].id));
+  const ok = (a, b) => Math.abs(a - b) < 0.001;
+  check("rows still add up: today, in tokens and dollars", sum(spent.map(([, x]) => x.today[0])) === sum(rows(1).map((r) => r[2])) && ok(sum(spent.map(([, x]) => x.today[1])), sum(rows(1).map((r) => r[3]))));
+  check("rows still add up: the week, in tokens and dollars", sum(spent.map(([, x]) => x.week[0])) === sum(rows(7).map((r) => r[2])) && ok(sum(spent.map(([, x]) => x.week[1])), sum(rows(7).map((r) => r[3]))));
+  check("a day with unpriced tokens carries the mark in its row", rows(1).some((r) => r[4] === 1) && rows(1).every((r) => r[4] === undefined || r[4] === 1));
 }
 
 await browser.close();

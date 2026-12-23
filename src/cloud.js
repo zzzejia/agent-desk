@@ -116,7 +116,7 @@ Scan that with your phone camera, or open this link on your phone:
 ${url}
 
 Treat the link like a password: whoever has it can read what your agents are doing.
-iPhone: open it in Safari, then Share, then Add to Home Screen.`),
+iPhone: open it in Safari, tap Copy link at the top, then Share, then Add to Home Screen. Open it from the home screen and tap Paste.`),
   );
 }
 

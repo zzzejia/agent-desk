@@ -13,6 +13,7 @@ import { dirname, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import worker from "../cloud/worker.js";
 import { derive, door, newKey, unlock } from "../src/crypto.js";
+import { sha } from "../src/projects.js";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const SHOTS = join(ROOT, ".evidence");
@@ -54,6 +55,12 @@ const call = (at, id, cwd) => ({ type: "assistant", isSidechain: false, timestam
 const CL = "5a5a5a5a-aaaa-4aaa-8aaa-000000000001";
 const claudeFile = join(dir(".claude", "projects", "-work-kite-lab"), CL + ".jsonl");
 writeFileSync(claudeFile, jl([user(NOW - 9 * MIN, "Build the kite shop", CWD("kite-lab")), call(NOW - 8 * MIN, "a", CWD("kite-lab")), call(NOW - 7 * MIN, "b", CWD("kite-lab")), call(NOW - 6 * MIN, "c", CWD("kite-lab"))]));
+
+// Claude Code: an old chat, 11 days quiet, to be pinned: its card has to outlive the 8 days of the board
+const OLD = "5a5a5a5a-aaaa-4aaa-8aaa-000000000002";
+const oldFile = join(claudeFile, "..", OLD + ".jsonl");
+writeFileSync(oldFile, jl([user(NOW - 11 * 1440 * MIN, "Sketch the old sail", CWD("kite-lab")), call(NOW - 11 * 1440 * MIN + MIN, "o", CWD("kite-lab"))]));
+utimesSync(oldFile, (NOW - 11 * 1440 * MIN) / 1000, (NOW - 11 * 1440 * MIN) / 1000);
 
 // Codex: one request of 2500 tokens
 const CX = "cccccccc-0000-4000-8000-000000000001";
@@ -130,6 +137,8 @@ async function open(url, { mobile = true } = {}) {
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: mobile, hasTouch: mobile, deviceScaleFactor: 2, serviceWorkers: "block" });
   const page = await ctx.newPage();
   page.errors = [];
+  page.sent = []; // every request this page makes: address, headers and body
+  page.on("request", (r) => page.sent.push(r.url() + JSON.stringify(r.headers()) + (r.postData() || "")));
   page.on("pageerror", (e) => page.errors.push("pageerror: " + e.message));
   page.on("console", (m) => m.type() === "error" && !/401|403/.test(m.text()) && page.errors.push("console: " + m.text()));
   await page.goto(url);
@@ -191,10 +200,15 @@ try {
   all = await until("the service after a restart", async () => (await api(port2))?.live.chats.length >= 3 && (await api(port2)));
   check("after a restart the pin is in the answer", all?.prefs.pins.length === 1 && all.prefs.pins[0].name === "Kite lab", JSON.stringify(all?.prefs.pins));
   check("after a restart the ledger kept the totals", (all?.live.spent && Object.values(all.live.spent).some((s) => s.all[0] >= 6800)), JSON.stringify(all?.live.spent));
+  const quiet = { k: "chat", id: sha(OLD), size: "small", name: "Sketch the old sail", hue: 1 };
+  const pinned = await fetch(`http://127.0.0.1:${port2}/api/prefs`, { method: "PUT", headers: { "X-Desk": "1", "Content-Type": "application/json" }, body: JSON.stringify({ ...all.prefs, at: Date.now() + 1, pins: [...all.prefs.pins, quiet] }) });
+  all = await until("the quiet pinned chat in the board", async () => (await api(port2))?.board.pinned.length && (await api(port2)), 25000);
+  check("a pinned chat older than the board is sent as a small record with its title", pinned.status === 200 && all?.board.pinned[0]?.title === "Sketch the old sail" && all.board.pinned[0].tok === 1360, JSON.stringify(all?.board.pinned));
   page = await open(`http://127.0.0.1:${port2}/`);
   await page.waitForSelector(".pins .card", { timeout: 15000 }).catch(() => {});
   t = await page.evaluate(() => document.querySelector(".pins")?.innerText ?? "");
   check("after a restart the page shows the pinned project", t.includes("Kite lab"), t);
+  check("and the pinned old chat, with its own title and when it last ran", t.includes("Sketch the old sail") && /Last ran/.test(t) && !/Untitled/.test(t), t);
   await shot(page, "whole-pinned");
   await page.ctx.close();
   await stop(svc);
@@ -234,6 +248,8 @@ try {
   await phone.click('.proj[data-p] .phead:has-text("Orchard")');
   await phone.waitForSelector("#sheet[open]");
   await phone.click('#sheet [data-do="pin"]');
+  const kept = await phone.evaluate(() => JSON.stringify([document.cookie, location.href, localStorage.getItem("desk.copy")]));
+  check("the key is in no request the phone made, no cookie, no address, no saved copy", !phone.sent.join("\n").includes(K) && !kept.includes(K) && (await phone.ctx.cookies()).length === 0, "");
   const box = await until("prefs box in the Worker", () => w.DB.sql.prepare("SELECT at, body FROM boxes WHERE name='prefs'").get() && true, 8000);
   const prefsRow = w.DB.sql.prepare("SELECT at, body FROM boxes WHERE name='prefs'").get();
   const sent = box && unlock(mine.lockKey, "prefs", prefsRow.body);
@@ -274,6 +290,8 @@ try {
   check("a page with another key gets nothing and says the key does not open", /does not open/i.test(t) && !/Kite lab|Orchard|kite shop/.test(t), t.slice(0, 200));
   for (const pg of [phone, none, wrong]) await pg.ctx.close();
   await stop(svc);
+  const logged = svc.out + (() => { try { return readFileSync(join(AD2, "log.txt"), "utf8"); } catch { return ""; } })();
+  check("the key is in neither the service's output nor its log", !logged.includes(K));
   w.server.close();
   // ============ C. a stranger with no agents yet ============
   console.log("-- C. nothing on this computer");

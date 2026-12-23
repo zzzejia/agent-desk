@@ -29,7 +29,7 @@ K is 32 random bytes, shown as base64url. From K, HKDF-SHA256 (empty salt, 32 by
 
 A box is `base64( nonce(12 random bytes) + AES-256-GCM( gzip( JSON ) ) + tag(16) )`. The box name (`live`, `board` or `prefs`) is the additional data. The `at` of a box is the `at` of the document in it.
 
-The Worker keeps `DOOR`, the lowercase hex SHA-256 of the sign-in word (UTF-8), as a variable. K and the lock key never reach it, except as described in the README for pairing.
+The Worker keeps `DOOR`, the lowercase hex SHA-256 of the sign-in word (UTF-8), as a variable. K and the lock key are never sent to it: a phone keeps K in the part of the link after `#`, which a browser does not send. The Worker does deliver the page that handles K in the phone, so whoever runs it (your account, on Cloudflare) could in principle serve a changed page. That is the trust the README names.
 
 ## The Worker
 
@@ -57,4 +57,18 @@ The free plan allows 10 ms of CPU per request. A normal box is tens of KB, which
 
 Workers: 100,000 requests a day, 10 ms CPU a request. D1: 100,000 rows written and 5 million rows read a day, 5 GB. Static page files are served through the Worker, so they count as requests too; the page should cache them in its service worker.
 
-The page must ask for `/api/all` no more often than every 8 seconds, or the sum in the README no longer holds.
+The page must ask for `/api/all` no more often than every 8 seconds, or the sums below no longer hold.
+
+## What it costs on the free plan
+
+The limits that matter are 100,000 Worker requests a day and 100,000 D1 rows written a day. In the worst case, an agent working all day:
+
+| | per day |
+|---|---|
+| computer sends "now" every 8 s | 10,800 requests, 10,800 rows written |
+| computer sends the last 8 days when it changed (every 8 s at worst) | 10,800 requests, 10,800 rows written |
+| computer checks for settings from the phone, every 30 s | 2,880 requests |
+| a phone with the page open all day, asking every 8 s | 10,800 requests |
+| **one computer and one phone** | **about 35,000 requests, 21,600 rows written** |
+
+Four phones open all day still stay under 70,000 requests. When nothing runs, the computer sends every 30 s. If a limit is passed, Cloudflare refuses calls until midnight UTC; the page then shows old data.

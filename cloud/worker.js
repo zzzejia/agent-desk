@@ -1,5 +1,6 @@
 // Runs on the person's own Cloudflare account. It holds three locked boxes and
 // cannot read them: the key never comes here, only a hash of the sign-in word.
+// It also delivers the page itself, so whoever runs this Worker could change the page: the person trusts their own account and Cloudflare for that.
 const HEAD = {
   "Content-Security-Policy":
     "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",

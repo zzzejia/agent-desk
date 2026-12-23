@@ -24,14 +24,17 @@ export const day = (ms) => {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 };
 const round = (x, n) => Math.round(x * 10 ** n) / 10 ** n;
+const fine = (x) => (x > 0 ? Math.max(0.0001, round(x, 4)) : 0); // a priced amount above 0 is never sent as 0
+const cents = (x) => [x[0], x[1] === null ? null : x[1] < 0.01 ? fine(x[1]) : round(x[1], 2), ...(x[1] !== null && x[2] ? [1] : [])]; // x = [tokens, dollars, tokens nobody priced]
 
 // What these requests used: tokens, dollars, and both by kind [new text, saved, read again, written]. null where nothing is known, never 0.
+// part: 1 when the dollars leave out tokens of a model with no known price.
 function tally(...lists) {
   const k = new Array(10).fill(0);
-  let priced = false;
+  let priced = 0;
   for (const u of lists.flat()) {
     const cost = dollars(u.model, u.n);
-    priced ||= !!cost;
+    if (cost) priced += u.n.reduce((a, b) => a + b, 0);
     u.n.forEach((x, i) => {
       k[i] += x;
       k[5 + i] += cost?.[i] ?? 0;
@@ -39,24 +42,31 @@ function tally(...lists) {
   }
   const tok = k[0] + k[1] + k[2] + k[3] + k[4];
   if (!tok) return { tok: null, usd: null, use: null };
-  const use = [k[0], k[1] + k[2], k[3], k[4], ...[k[5], k[6] + k[7], k[8], k[9]].map((x) => round(x, 4))];
-  return { tok, usd: priced ? round(use[4] + use[5] + use[6] + use[7], 4) : null, use: priced ? use : null };
+  const use = [k[0], k[1] + k[2], k[3], k[4], ...[k[5], k[6] + k[7], k[8], k[9]].map(fine)];
+  return { tok, usd: priced ? fine(k[5] + k[6] + k[7] + k[8] + k[9]) : null, use: priced ? use : null, ...(priced && priced < tok && { part: 1 }) };
 }
 
-// Tokens and dollars of each of the last 15 minutes, oldest first.
+// A chat's money as a pair [tokens, dollars] with a third element 1 when it is partial.
+const pair = (t) => (t.tok === null ? [null, null] : [t.tok, t.usd, ...(t.part ? [1] : [])]);
+
+// Tokens and dollars of each of the last 15 minutes, oldest first; minpart is 1 for a minute whose dollars leave out unpriced tokens.
 function minutes(lists, now) {
   const min = new Array(15).fill(0);
   const usd = new Array(15).fill(0);
+  const priced = new Array(15).fill(0);
   let any = false;
   for (const u of lists.flat()) {
     any = true;
     const age = now - u.at;
     if (age >= 15 * MIN) continue;
     const i = 14 - Math.floor(Math.max(0, age) / MIN);
-    min[i] += u.n.reduce((a, b) => a + b, 0);
-    usd[i] += (dollars(u.model, u.n) ?? []).reduce((a, b) => a + b, 0);
+    const tok = u.n.reduce((a, b) => a + b, 0);
+    const cost = dollars(u.model, u.n);
+    min[i] += tok;
+    usd[i] += (cost ?? []).reduce((a, b) => a + b, 0);
+    if (cost) priced[i] += tok;
   }
-  return any ? { min, minusd: usd.map((x) => round(x, 4)) } : { min: null, minusd: null };
+  return any ? { min, minusd: usd.map(fine), minpart: min.map((x, i) => +(priced[i] > 0 && priced[i] < x)) } : { min: null, minusd: null, minpart: null };
 }
 
 // ---- projects
@@ -112,9 +122,9 @@ const seen = new WeakMap();
 
 function enter(state, c, now) {
   const lists = [c.uses, ...c.helpers.map((h) => h.uses)];
-  const size = lists.reduce((a, l) => a + l.length, 0);
+  const size = lists.reduce((a, l) => a + l.length, 0) + ":" + lists.flat().reduce((a, u) => a + u.n.reduce((x, y) => x + y, 0), 0); // a reply raised in place keeps the count and changes the tokens
   if (state.ledger[c.id]) state.ledger[c.id].p = c.p; // it may have been filed somewhere else
-  if (!size || seen.get(state)?.get(c.id) === size) return;
+  if (size.startsWith("0:") || seen.get(state)?.get(c.id) === size) return;
   const was = (state.ledger[c.id] ??= { tool: c.tool, p: c.p, at: now, days: {} });
   (seen.get(state) ?? seen.set(state, new Map()).get(state)).set(c.id, size);
   const days = {};
@@ -128,14 +138,13 @@ function enter(state, c, now) {
     for (const [m, [tok, usd]] of Object.entries(models)) {
       const old = ((was.days[d] ??= {})[m] ??= [0, null]);
       old[0] = Math.max(old[0], tok);
-      old[1] = usd === null ? old[1] : Math.max(old[1] ?? 0, round(usd, 4));
+      old[1] = usd === null ? old[1] : Math.max(old[1] ?? 0, fine(usd));
     }
   }
   was.at = now;
 }
 
-const add = (a, [tok, usd]) => [a[0] + tok, usd === null ? a[1] : (a[1] ?? 0) + usd];
-const cents = (x) => [x[0], x[1] === null ? null : round(x[1], 2)];
+const add = (a, [tok, usd]) => [a[0] + tok, usd === null ? a[1] : (a[1] ?? 0) + usd, a[2] + (usd === null ? tok : 0)];
 
 function ledgerTotals(state, now) {
   const today = day(now);
@@ -145,14 +154,14 @@ function ledgerTotals(state, now) {
   const perDay = new Map();
   for (const e of Object.values(state.ledger)) {
     for (const [d, models] of Object.entries(e.days)) {
-      const p = (spent[e.p] ??= { since: d, today: [0, null], week: [0, null], all: [0, null], models: new Map() });
+      const p = (spent[e.p] ??= { since: d, today: [0, null, 0], week: [0, null, 0], all: [0, null, 0], models: new Map() });
       p.since = d < p.since ? d : p.since;
       for (const [m, x] of Object.entries(models)) {
         p.all = add(p.all, x);
         if (d >= week) p.week = add(p.week, x);
         if (d === today) p.today = add(p.today, x);
-        p.models.set(m, add(p.models.get(m) ?? [0, null], x));
-        if (d >= from) perDay.set(d + "\n" + e.tool, add(perDay.get(d + "\n" + e.tool) ?? [0, null], x));
+        p.models.set(m, add(p.models.get(m) ?? [0, null, 0], x));
+        if (d >= from) perDay.set(d + "\n" + e.tool, add(perDay.get(d + "\n" + e.tool) ?? [0, null, 0], x));
       }
     }
   }
@@ -193,15 +202,16 @@ function commits(root, now) {
 // ---- the two documents
 function helperRows(c, now) {
   const all = new Map(c.helpers.map((h) => [h.id, h]));
-  const shown = new Set(c.helpers.filter((h) => h.state !== "done" || now - h.last < KEEP).map((h) => h.id));
+  const rows = c.helpers
+    .filter((h) => h.state !== "done" || now - h.last < KEEP)
+    .sort((a, b) => (b.state !== "done") - (a.state !== "done") || b.last - a.last)
+    .slice(0, 60);
+  const shown = new Set(rows.map((h) => h.id)); // after the cut: a helper never hangs on one that was cut off
   const near = (id) => {
     for (let n = 0; id && !shown.has(id) && n < 20; n++) id = all.get(id)?.up ?? null;
     return shown.has(id) ? id : null;
   };
-  return c.helpers
-    .filter((h) => shown.has(h.id))
-    .sort((a, b) => (b.state !== "done") - (a.state !== "done") || b.last - a.last)
-    .slice(0, 60)
+  return rows
     .map((h) => {
       const up = near(h.up);
       return { id: sha(c.id + h.id), up: up && sha(c.id + up), t: h.t, k: h.k, model: h.model, state: h.state, start: h.start, last: h.last, ...tally(h.uses) };
@@ -214,11 +224,11 @@ function liveRow(c, now) {
   const start = c.start || c.last;
   return { id: sha(c.id), p: c.p, t: c.title ?? "New chat", tool: c.tool, link: c.link, up: c.up ? sha(c.up) : null, run: c.run, start,
     ran: Math.max(0, Math.floor(((c.run ? now : c.last) - start) / 1000)), last: c.last, steps: c.steps, help: c.helpers.filter((h) => h.k === "agent").length,
-    ...tally(...lists), own: [own.tok, own.usd], ...minutes(lists, now), model: c.model, helpers: helperRows(c, now) };
+    ...tally(...lists), own: pair(own), ...minutes(lists, now), model: c.model, helpers: helperRows(c, now) };
 }
 
 export async function collect({ home, now = Date.now(), state, prefs = {} }) {
-  Object.assign(state, { v: 1, ledger: state.ledger ?? {}, hues: state.hues ?? {}, projects: state.projects ?? {} });
+  Object.assign(state, { v: 1, ledger: state.ledger ?? {}, hues: state.hues ?? {}, projects: state.projects ?? {}, pins: state.pins ?? {} });
   const cache = caches.get(home) ?? caches.set(home, new Map()).get(home);
   const since = now - KEEP_DAYS * DAY;
   const out = await Promise.all(Object.entries(TOOLS).map(async ([id, [name, load]]) => {
@@ -246,10 +256,19 @@ export async function collect({ home, now = Date.now(), state, prefs = {} }) {
   const projects = listed.map(([id, p]) => ({ id, name: p.name, hue: id === "one-offs" ? 0 : state.hues[id], last: p.last }));
 
   const live = chats.filter((c) => c.run || c.last >= now - 3 * HOUR).sort((a, b) => b.run - a.run || b.last - a.last);
+  // a small record of each pinned chat, so its card outlives the windows above and its deleted file
+  const chatPins = (prefs.pins ?? []).filter((x) => x.k === "chat").map((x) => x.id);
+  for (const id of Object.keys(state.pins)) if (!chatPins.includes(id)) delete state.pins[id];
+  for (const c of chats) {
+    const id = sha(c.id);
+    if (!chatPins.includes(id)) continue;
+    const { tok, usd, part } = tally(c.uses, ...c.helpers.map((h) => h.uses));
+    state.pins[id] = { title: c.title ?? "New chat", p: c.p, tool: c.tool, last: c.last, tok, usd, ...(part && { part }) };
+  }
   const week = chats.filter((c) => !c.job && day(c.last) >= floor).sort((a, b) => b.last - a.last);
   const events = week.map((c) => {
-    const { tok, usd } = tally(c.uses, ...c.helpers.map((h) => h.uses));
-    return { id: sha(c.id), p: c.p, at: c.last, day: day(c.last), k: c.finished ? "done" : "work", t: c.title ?? "New chat", line: c.line, tool: c.tool, link: c.link, n: null, up: c.up ? sha(c.up) : null, tok, usd };
+    const { tok, usd, part } = tally(c.uses, ...c.helpers.map((h) => h.uses));
+    return { id: sha(c.id), p: c.p, at: c.last, day: day(c.last), k: c.finished ? "done" : "work", t: c.title ?? "New chat", line: c.line, tool: c.tool, link: c.link, n: null, up: c.up ? sha(c.up) : null, tok, usd, ...(part && { part }) };
   });
   const saved = new Map(); // [project, day] -> [commits, the last one's time], over every repository of the project
   const repoOf = [...new Map(week.filter((c) => c.root?.git).map((c) => [c.p + "\n" + c.root.root, [c.p, c.root.root]])).values()];
@@ -270,7 +289,9 @@ export async function collect({ home, now = Date.now(), state, prefs = {} }) {
   events.sort((a, b) => b.at - a.at);
   const asks = week.filter((c) => c.ask && c.ask.at >= now - 3 * DAY).map((c) => ({ id: sha(c.id), p: c.p, at: c.ask.at, t: c.title ?? "New chat", q: c.ask.q, tool: c.tool, link: c.link }))
     .sort((a, b) => b.at - a.at).slice(0, 20);
-  const board = { v: 1, at: now, tz: Intl.DateTimeFormat().resolvedOptions().timeZone, projects, events: events.slice(0, 400), asks, tokens: ledger.tokens, priced: checked,
+  const inLive = new Set(live.filter((c) => !c.job).map((c) => sha(c.id)));
+  const pinnedChats = chatPins.filter((id) => state.pins[id] && !inLive.has(id)).map((id) => ({ id, ...state.pins[id] }));
+  const board = { v: 1, at: now, tz: Intl.DateTimeFormat().resolvedOptions().timeZone, projects, events: events.slice(0, 400), asks, pinned: pinnedChats, tokens: ledger.tokens, priced: checked,
     tools: out.map((t) => ({ id: t.id, found: t.found, error: t.error })) };
   while (JSON.stringify(board).length > 240000 && board.events.length) board.events = board.events.slice(0, -20); // the page's service takes 300,000 with `live`
 
