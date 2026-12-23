@@ -84,6 +84,12 @@ test("autostart: the files it would write (nothing is installed)", () => {
   assert.match(lin.text, /ExecStart="\/usr\/bin\/node" "\/Users\/someone\/\.agent-desk\/app\/bin\/agent-desk\.js" "run"/);
   assert.match(lin.text, /WantedBy=default\.target/);
   assert.equal(plan({ entry, platform: "win32" }), null);
+  // a folder set in the terminal reaches the program that starts with the computer; nothing else from there does
+  const env = { CLAUDE_CONFIG_DIR: "/data/claude", CODEX_HOME: "/data/a&b", SECRET: "no" };
+  const own = plan({ entry, platform: "darwin", home: "/h", uid: 1, env }).text;
+  assert.match(own, /<key>CLAUDE_CONFIG_DIR<\/key><string>\/data\/claude<\/string><key>CODEX_HOME<\/key><string>\/data\/a&amp;b<\/string>/);
+  assert.doesNotMatch(own, /SECRET|AGENT_DESK_HOME/);
+  assert.match(plan({ entry, platform: "linux", home: "/h", env }).text, /\nEnvironment="CLAUDE_CONFIG_DIR=\/data\/claude"\nEnvironment="CODEX_HOME=/);
   assert.match(plan({ entry: "/a&b/<x>.js", platform: "darwin", home: "/h", uid: 1 }).text, /\/a&amp;b\/&lt;x&gt;\.js/);
 });
 

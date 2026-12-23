@@ -5,6 +5,8 @@ import { dirname, join } from "node:path";
 import { spawnSync } from "node:child_process";
 
 const LABEL = "agent-desk";
+// launchd and systemd start the program without the terminal's variables, so the ones it reads go into the entry
+const PASS = ["AGENT_DESK_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME"];
 const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 // What would be written and run. Nothing is touched here, so tests can look at it.
@@ -14,12 +16,13 @@ export function plan({
   platform = process.platform,
   home = homedir(),
   uid = process.getuid?.(),
-  env = process.env.AGENT_DESK_HOME,
+  env = process.env,
 } = {}) {
   const args = [node, entry, "run"];
+  const set = PASS.filter((k) => env[k]);
   if (platform === "darwin") {
     const file = join(home, "Library", "LaunchAgents", `${LABEL}.plist`);
-    const vars = env ? `\n  <key>EnvironmentVariables</key>\n  <dict><key>AGENT_DESK_HOME</key><string>${esc(env)}</string></dict>` : "";
+    const vars = set.length ? `\n  <key>EnvironmentVariables</key>\n  <dict>${set.map((k) => `<key>${k}</key><string>${esc(env[k])}</string>`).join("")}</dict>` : "";
     const text = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -52,7 +55,7 @@ export function plan({
 Description=agent-desk, a phone page for your coding agents
 
 [Service]
-ExecStart=${args.map(q).join(" ")}${env ? `\nEnvironment=${q(`AGENT_DESK_HOME=${env}`)}` : ""}
+ExecStart=${args.map(q).join(" ")}${set.map((k) => `\nEnvironment=${q(`${k}=${env[k]}`)}`).join("")}
 Restart=always
 RestartSec=10
 
