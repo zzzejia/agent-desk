@@ -1,4 +1,5 @@
 // The page, in headless Chrome, with made-up data and a tiny server of its own: node test/page.mjs
+// Sections do not depend on each other: node test/page.mjs 1 runs one, so they can run side by side.
 // Pictures go to .evidence/. Needs Playwright (installed, or PLAYWRIGHT_FROM=/path/to/its/package.json) and Chrome; nothing real is read or sent.
 import { createRequire } from "node:module";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
@@ -24,8 +25,9 @@ async function serve({ kind = "full", mutate = (d) => d, K = null } = {}) {
     const d = mutate(demo(Date.now(), st.kind));
     d.prefs = st.prefs ?? d.prefs;
     if (!st.K) return d;
+    if (st.nothing) return { now: d.now, boxes: {} };
     const at = (x) => (x && Number.isFinite(x.at) ? x.at : 0);
-    return { now: d.now, boxes: Object.fromEntries(await Promise.all(["live", "board", "prefs"].map(async (n) => [n, { at: at(d[n]), body: await lock(st.ks, n, d[n]) }]))) };
+    return { now: d.now, boxes: Object.fromEntries(await Promise.all(["live", "board", "prefs"].map(async (n) => [n, { at: at(d[n]), body: await lock(st.old ?? st.ks, n, d[n]) }]))) };
   };
   const server = createServer(async (req, res) => {
     const url = new URL(req.url, "http://x");
@@ -97,6 +99,7 @@ const AUDIT = () => {
 };
 
 // ---- bookkeeping
+const want = (n) => process.argv.length < 3 || process.argv.slice(2).includes(String(n));
 const results = [];
 let failures = 0;
 const check = (name, ok, detail = "") => {
@@ -133,7 +136,7 @@ async function audit(page, label) {
 const text = (page) => page.evaluate(() => document.body.innerText);
 
 // ---- 1. every size and both colour schemes: Now, Days, a sheet
-for (const scheme of ["dark", "light"]) {
+if (want(1)) for (const scheme of ["dark", "light"]) {
   for (const size of ["phone", "narrow", "wide"]) {
     const srv = await serve();
     const page = await open(srv, { size, scheme });
@@ -162,7 +165,7 @@ for (const scheme of ["dark", "light"]) {
 
 // ---- 2. every demo kind draws
 const SAYS = { full: "at work", empty: "Nothing has run in the last 8 days", notools: "No coding agent found", one: "Sew the tail of the big kite", crowd: "at work", quiet: "Nobody at work", long: "for the very long afternoon" };
-for (const kind of Object.keys(SAYS)) {
+if (want(2)) for (const kind of Object.keys(SAYS)) {
   for (const size of ["phone", "narrow", "wide"]) {
     const srv = await serve({ kind });
     const page = await open(srv, { size });
@@ -179,7 +182,7 @@ for (const kind of Object.keys(SAYS)) {
 }
 
 // ---- 3. a person shapes the page: pin, big, rename, hide, show, move, "opens on", and see it kept after a reload
-{
+if (want(3)) {
   const srv = await serve();
   const page = await open(srv);
   await settle(page);
@@ -284,7 +287,7 @@ for (const kind of Object.keys(SAYS)) {
 }
 
 // ---- 4. hostile words stay words
-{
+if (want(4)) {
   const bad = ['<img src=x onerror="window.__pwned=1">', '"><script>window.__pwned=2</script>', "A".repeat(400), "שלום עולם مرحبا بالعالم", "Fix the 🦄🔥 emoji ‮reversed", "Tom & Jerry's <b>bold</b> &amp; 'quotes'"];
   const mutate = (d) => {
     d.board.projects[0].name = bad[0];
@@ -324,7 +327,7 @@ for (const kind of Object.keys(SAYS)) {
 }
 
 // ---- 5. the locked page: the key from the address, a wrong key, no key, a pasted link, the cookie, the saved copy
-{
+if (want(5)) {
   const K = randomBytes(32);
   const link = `#k=${b64url(K)}`;
   const srv = await serve({ K });
@@ -376,6 +379,19 @@ for (const kind of Object.keys(SAYS)) {
   await none.press("#link", "Enter");
   check("a bad paste is refused in plain words", /does not look like a link/.test(await text(none)));
   await none.ctx.close();
+  // paired, but nothing this key opens yet: before the first send, and just after --new-key
+  for (const [name, set] of [["before the first send", { nothing: true }], ["after a new key", { old: await keys(randomBytes(32)) }]]) {
+    Object.assign(srv, set);
+    const early = await open(srv, { path: "/" + link });
+    const e = await text(early);
+    check(`${name}: says it waits for the computer, not that the key is wrong`, /Waiting for your computer/.test(e) && !/does not open/.test(e), e.slice(0, 120));
+    await shot(early, "waiting");
+    await audit(early, name);
+    Object.assign(srv, { nothing: false, old: null });
+    await early.waitForSelector(".top", { timeout: 12000 }).catch(() => {});
+    check(`${name}: fills in by itself`, (await text(early)).includes("Kite lab"));
+    await early.ctx.close();
+  }
   // the cookie of the browser tab, for the home-screen app
   const home = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: "block" });
   await home.addCookies([{ name: "k", value: b64url(K), url: srv.origin }]);
@@ -388,7 +404,7 @@ for (const kind of Object.keys(SAYS)) {
 }
 
 // ---- 6. the page's files are kept by a service worker, and still draw
-{
+if (want(6)) {
   const srv = await serve();
   const page = await open(srv, { sw: true });
   await page.waitForFunction(() => navigator.serviceWorker.getRegistration().then((r) => !!r?.active));
@@ -402,7 +418,7 @@ for (const kind of Object.keys(SAYS)) {
 }
 
 // ---- 7. the program is up but has not finished its first read: the page says so, then fills in by itself
-{
+if (want(7)) {
   const srv = await serve();
   srv.starting = true;
   const page = await open(srv, { quiet: /503/ });
@@ -417,7 +433,7 @@ for (const kind of Object.keys(SAYS)) {
 }
 
 // ---- 8. the refinements: one place for a pin, a clear heading, today named, one baseline, numbers that add up, whole rows, project from a chat
-{
+if (want(8)) {
   const d = demo(Date.now(), "full"), sum = (l) => l.reduce((x, y) => x + y, 0);
   const rows = (n) => d.board.tokens.slice(-3 * n);
   const spent = Object.values(d.live.spent);

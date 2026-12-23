@@ -24,6 +24,7 @@ const boxes = {}; // the last box of each name that was unlocked, so an unchange
 class Unpaired extends Error {}
 class WrongKey extends Error {}
 class Starting extends Error {}
+class Waiting extends Error {}
 
 // ---- the key: from the address, or the cookie, or what this phone kept
 const standalone = () => navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
@@ -92,10 +93,12 @@ async function ask() {
       try {
         boxes[name] = { body: box.body, doc: await unlock(K, name, box.body) };
       } catch {
-        throw new WrongKey(); // the sign-in word matched but the lock does not open: the key is not this computer's
+        out[name] = null; // the sign-in word fitted, so the key is right: this box is from before --new-key and is about to be replaced
+        continue;
       }
     out[name] = boxes[name].doc;
   }
+  if (!out.live) throw new Waiting(); // paired, but the computer has not sent anything for this key yet
   return out;
 }
 async function fetchOnce() {
@@ -124,7 +127,7 @@ async function cycle() {
         ui.conn = e instanceof WrongKey ? "wrongkey" : "unpaired";
         if (e instanceof WrongKey) localStorage.removeItem(COPY);
         D = null;
-      } else ui.conn = e instanceof Starting ? "starting" : "offline";
+      } else ui.conn = e instanceof Starting ? "starting" : e instanceof Waiting ? "waiting" : "offline";
     }
     busy = false;
   }
@@ -226,6 +229,7 @@ function update() {
     return;
   }
   if (!D && ui.conn === "starting") return say("Reading your agents’ files…", "Keep this page open. The first read can take a minute when there is a lot of history, and then this page fills in by itself.");
+  if (!D && ui.conn === "waiting") return say("Waiting for your computer…", "This phone is paired. Your computer sends its first data within a minute; keep it awake and keep this page open.");
   if (!D) return ui.conn === "offline" ? say("Desk can’t be reached.", "Check that your computer is on and agent-desk is running, then try again.", `<button class="btn primary" data-do="retry">Try again</button>`) : 0;
   ui.view ??= D.prefs.open === "days" ? "days" : "now";
   setCut(ui.conn !== "ok");
