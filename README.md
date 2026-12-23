@@ -6,7 +6,7 @@ A phone page that shows what your coding agents (Claude Code, Codex, Antigravity
 
 ## Install
 
-You need a Mac or Linux computer with [Node](https://nodejs.org) 22.13 or newer.
+You need a Mac or Linux computer with [Node](https://nodejs.org) 22.18 or newer, and git (`git --version` shows whether you have it; `npx` fetches the program from GitHub with it).
 
 ```
 npx github:zzzejia/agent-desk
@@ -32,7 +32,7 @@ It reads, and never writes to:
 - Codex: `~/.codex` (or `CODEX_HOME`).
 - Antigravity: `~/.gemini`. This format is not documented; what cannot be read is shown as missing, not guessed.
 
-It does not open sign-in files, `.env` files or keys.
+To see which chats are running and how much code you saved, it also runs `ps`, `lsof` (on Codex processes) and `git log` in the project folders your agents worked in. All three only read. It does not open sign-in files, `.env` files or keys.
 
 Without the phone step, nothing leaves your computer. The page is served on `127.0.0.1` only.
 
@@ -40,7 +40,7 @@ With the phone step, every few seconds the program sends three things to the Wor
 
 One honest limit: your phone needs the key too. The QR code holds it in the part of the link after `#`, which browsers do not send anywhere. But in a browser tab the page also keeps it for one hour in a cookie so that the home-screen app can pick it up (iPhone does not share storage between Safari and a home-screen app). During that hour the key is sent to your Worker with each request. The Worker's code (`cloud/worker.js`) does not store or log it, and it runs on your account, but while a phone is being paired the key does pass through your own Worker, and Cloudflare runs that Worker. If you do not like that, pair in the home-screen app only, or use "Paste your link" in the page. To lock out a phone, run `agent-desk phone --new-key`.
 
-Also contacted: npm (to fetch wrangler, Cloudflare's own tool, with its usage reports turned off) and Cloudflare (login and deploy).
+Also contacted: GitHub (`npx github:` and `update` fetch the program), npm (to fetch wrangler, Cloudflare's own tool, with its usage reports turned off) and Cloudflare (login and deploy). The first phone step downloads about 200 MB through `npx` (wrangler and its runtime).
 
 ## What it costs
 
@@ -62,7 +62,8 @@ Four phones open all day still stay under 70,000 requests. When nothing runs, th
 - `agent-desk phone --domain desk.example.com`: your own address (the domain must be on that Cloudflare account).
 - `agent-desk phone --name my-desk`: another name for the Worker, if "agent-desk" is already used in your account by something else (it is never overwritten).
 - `agent-desk phone --new-key`: all phones paired before are locked out; scan the new QR code.
-- `agent-desk status`, `stop`, `start`, `update`.
+- `agent-desk status`, `stop` (until you next log in), `start`, `update`.
+- After you upgrade Node, if the page goes stale, run `npx github:zzzejia/agent-desk` again: it writes the start-up entry with the new Node path.
 - `agent-desk demo`: the page with made-up data on `http://127.0.0.1:4792`. Nothing is read.
 - Everything is in `~/.agent-desk` (`AGENT_DESK_HOME` moves it). `log.txt` there holds short notes without chat text.
 
@@ -74,7 +75,7 @@ If the Cloudflare step fails it says why: no internet, no Cloudflare account yet
 agent-desk remove
 ```
 
-It lists what goes, then asks: the start-with-the-computer entry, `~/.agent-desk` (settings, saved totals, the key), and on Cloudflare the Worker and its database. It never touches your agents' files. If Cloudflare cannot be reached it tells you what to delete by hand in the dashboard.
+It lists what goes, then asks: the start-with-the-computer entry, `~/.agent-desk` (settings, saved totals, the key), and on Cloudflare the Worker and its database. It never touches your agents' files. It leaves the Cloudflare login on this computer (run `npx wrangler logout` to end it) and the `npx` download cache (delete `~/.npm/_npx` to get the space back). If Cloudflare cannot be reached it tells you what to delete by hand in the dashboard.
 
 ## Not there yet
 

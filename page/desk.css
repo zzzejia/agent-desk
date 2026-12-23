@@ -149,7 +149,7 @@ section.d + section.d .dh { border-top: 1px solid var(--line); padding-top: 18px
 #lchart rect { fill: var(--h); }
 .daily .claude, .sw.claude { fill: var(--fg); background: var(--fg); }
 .daily .codex, .sw.codex { fill: var(--h-0); background: var(--h-0); }
-.daily .antigravity, .sw.antigravity { fill: var(--hl-0); background: var(--hl-0); }
+.daily .antigravity, .sw.antigravity { fill: var(--fg-3); background: var(--fg-3); }
 .daily .gap { fill: var(--panel); stroke: var(--fg-3); stroke-width: 1; stroke-dasharray: 3 4; vector-effect: non-scaling-stroke; }
 .chart:has(.daily) { height: 150px; }
 .xax { display: flex; justify-content: space-between; margin: 4px 0 0 40px; }
@@ -340,3 +340,4 @@ dialog.sheet[open] { animation: up 240ms var(--ease); }
   dialog.sheet { margin: auto; border-radius: 20px; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }
+.vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

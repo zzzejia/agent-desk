@@ -252,6 +252,7 @@ export function banner(ui) {
   const out = [];
   const from = ui.copyAt ? ` This is the copy from ${whenWords(ui.copyAt)}.` : "";
   if (ui.conn === "offline") out.push(`<p>Desk can’t be reached.${from}</p>`);
+  if (ui.note) out.push(`<p>${esc(ui.note)}</p>`);
   if (ui.saveErr) out.push(`<p>${esc(ui.saveErr)}</p><button class="btn" data-do="retry" data-f="retry">Try again</button>`);
   return out.length ? `<div class="banner" role="status">${out.join("")}</div>` : "";
 }
@@ -292,7 +293,7 @@ function doing(n) {
   if (n.flow && n.run) return `${under} of ${n.kids.length} at work`;
   if (n.run) return `working${n.ran === null ? "" : " " + lv("ran:" + n.id, "num")}`;
   if (under && !M.off) return `${under} at work below`;
-  if (n.quiet) return "waiting on a long step";
+  if (n.quiet) return "quiet, not finished";
   return n.helper || n.job ? "finished" : Number.isFinite(n.last) ? (n.boss && n.boss.p !== n.p ? "" : "ended ") + whenWords(n.last) : "ended";
 }
 // What a chat (with the chats it started) or a helper used. A chat's own number holds its helpers already.
@@ -328,7 +329,7 @@ const byLast = (x, y) => alive(y) - alive(x) || count(x.start) - count(y.start);
 function nodeHTML(n) {
   const other = n.boss && String(n.boss.p) !== String(n.p) ? `<span class="pn">${esc(M.P(n.p).name)}</span> · ` : "";
   const state = M.off ? "still" : n.run ? "run" : n.quiet || alive(n) ? "rests" : "still";
-  return `<li class="node ${state}${n.helper || n.job ? " mini" : ""}" ${H(n.p)}><details class="nd" name="nd" data-k="n:${esc(n.id)}"><summary data-f="n:${esc(n.id)}">${orb(n)}<span class="nt"><b>${esc(n.t)}</b><span class="small">${other}${n.tok === null && !n.flow ? "" : both("amt:" + n.id) + " · "}<span class="nw">${doing(n)}</span></span></span></summary>
+  return `<li class="node ${state}${n.helper || n.job ? " mini" : ""}" ${H(n.p)}><details class="nd" name="nd" data-k="n:${esc(n.id)}"><summary data-f="n:${esc(n.id)}">${orb(n)}<span class="nt"><b>${esc(n.t)}</b><span class="small">${other}${n.tok === null && !n.flow ? "" : both("amt:" + n.id)}<span class="nw">${n.tok === null && !n.flow ? "" : " · "}${doing(n)}</span></span></span></summary>
     <div class="ninfo">${nodeInfo(n)}</div></details>${n.kids.length ? `<ul class="kids">${branch(n.id, n.kids)}</ul>` : ""}</li>`;
 }
 // What stands under one: those that work, then the others as a few small marks that open. When many work, their helpers wait in such a
@@ -433,14 +434,14 @@ function firstUse() {
   const ids = M.tools.filter((t) => t.found).map((t) => TOOLS[t.id]?.[0] ?? t.id);
   if (M.haveBoard && M.tools.length && !ids.length) return ["No coding agent found on this computer.", "Desk reads what Claude Code, Codex and Antigravity leave on it. Start one of them, then come back. Run agent-desk status to see what was looked for."];
   if (M.none) return ["Your computer has not sent anything yet.", M.plain ? "Give it a moment. If it stays empty, run agent-desk status in a terminal." : "Is it on and awake? Run agent-desk status on it to see why."];
-  if (!M.nodes.size && !M.events.length) return ["Nothing has run in the last 8 days.", `Start a chat in ${ids.length ? ids.join(", ") : "your coding agent"} and it shows up here within seconds.`];
+  if (!M.nodes.size && !M.events.length) return ["Nothing has run in the last 8 days.", `Start a chat in ${ids.length ? ids.join(", ").replace(/, ([^,]*)$/, " or $1") : "your coding agent"} and it shows up here within seconds.`];
   return null;
 }
 const sayFirst = ([a, b]) => `<div class="first"><h1>${esc(a)}</h1><p class="dim">${esc(b)}</p></div>`;
 function nowView() {
   const first = firstUse();
   if (first && (M.none || !M.nodes.size)) return sayFirst(first);
-  return `<div class="cols"><div>${hero()}${waitsHTML()}${pinnedHTML()}</div><div>${nowTree()}</div></div>`;
+  return `<h1 class="vh">Desk</h1><div class="cols"><div>${hero()}${waitsHTML()}${pinnedHTML()}</div><div>${nowTree()}</div></div>`;
 }
 
 // ---- Days
@@ -535,12 +536,12 @@ const sheetBody = {
     const pr = M.prefs,
       hidden = M.projects.filter((p) => p.hide),
       seg = (k, v, w) => `<button data-do="${k}" data-v="${v}" aria-pressed="${String(pr[k]) === String(v)}">${w}</button>`;
-    const found = M.tools.length ? M.tools.map((t) => `<li><span>${esc(TOOLS[t.id]?.[0] ?? t.id)}</span><span class="small">${t.found ? "found" : t.error ? esc(t.error) : "not found"}</span></li>`).join("") : `<li><span class="dim">No report yet.</span></li>`;
+    const found = M.tools.length ? M.tools.map((t) => `<li><span>${mono(t.id)} ${esc(TOOLS[t.id]?.[0] ?? t.id)}</span><span class="small">${t.found ? "found" : t.error ? esc(t.error) : "not found"}</span></li>`).join("") : `<li><span class="dim">No report yet.</span></li>`;
     const phone = M.plain
       ? M.phone
         ? `<p>Your phone page is <b class="nw">${esc(M.phone)}</b>. To open it on a new phone, run <code>agent-desk phone</code> on this computer and scan the code it shows.</p>`
         : `<p>To see this on your phone away from home, run <code>agent-desk phone</code> in a terminal. It sets up a free page on your own Cloudflare account and shows a code to scan.</p>`
-      : `<p>To keep it on your home screen: in Safari tap Share, then Add to Home Screen. Open it from there. This phone keeps the key that opens your data; nobody else has it.</p>`;
+      : `<p>To keep it on your home screen: in Safari tap Share, then Add to Home Screen. Do it right after scanning the code, within an hour. If the icon then says this phone is not paired, run <code>agent-desk phone</code> on your computer and scan again. This phone holds the key that unlocks your stored data. The page itself comes from your Cloudflare Worker, so you and Cloudflare could always read it; the locking protects the stored copy.</p>`;
     return `<h3>Settings</h3>
       <h4>Opens on</h4><div class="seg2" role="group" aria-label="Opens on">${seg("open", "now", "Now")}${seg("open", "days", "Days")}</div>
       <h4>Dollars after tokens</h4><div class="seg2" role="group" aria-label="Dollars after tokens">${seg("dollars", "true", "Show")}${seg("dollars", "false", "Hide")}</div>
@@ -550,4 +551,4 @@ const sheetBody = {
   },
 };
 export const sheetHTML = (s) => (Object.hasOwn(sheetBody, s.kind) ? sheetBody[s.kind](s.id) : "") + `<button class="btn" data-close data-f="close">Close</button>`;
-export const mainHTML = (ui) => `<div class="top">${topBar(ui)}</div>${banner(ui)}<div class="v v-${ui.view}">${ui.view === "days" ? daysView(ui) : nowView()}</div>`;
+export const mainHTML = (ui) => `<div class="top">${topBar(ui)}</div>${banner(ui)}<div class="v v-${ui.view}">${ui.view === "days" ? `<h1 class="vh">Desk</h1>` + daysView(ui) : nowView()}</div>`;

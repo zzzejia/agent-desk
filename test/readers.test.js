@@ -57,6 +57,16 @@ test("one reply written on several lines is counted once, and the kinds of token
   assert.equal(c.title, "Fix the login page");
 });
 
+test("a reply whose later lines hold larger counts is counted at the largest, once", async () => {
+  const h = house();
+  const id = "11111111-aaaa-4aaa-8aaa-000000000002";
+  const out = (n) => ({ usage: { output_tokens: n } });
+  put(chatPath(h, id), jl([user(NOW - 9 * MIN, "Hi"), reply(NOW - 8 * MIN, "a", out(5)), reply(NOW - 8 * MIN, "a", out(40)), reply(NOW - 8 * MIN, "a", out(500))]));
+  const c = await chatOf(h, id);
+  assert.equal(c.uses.length, 1);
+  assert.equal(c.uses[0].n[4], 500);
+});
+
 test("a half-written last line waits; a complete line without its newline is taken", async () => {
   const h = house();
   const id = "11111111-aaaa-4aaa-8aaa-000000000002";

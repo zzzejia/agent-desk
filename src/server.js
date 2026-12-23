@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { extname, join, normalize, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { link, why } from "./send.js";
-import { ensure, load, log, save } from "./store.js";
+import { ensure, load, loadState, log, save } from "./store.js";
 
 export const PORT = Number(process.env.AGENT_DESK_PORT) || 4791; // the variable is for tests
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -118,7 +118,7 @@ export function demoSource(demo, kind) {
 export async function run({ port = PORT, home = homedir(), collect, pageDir, fetch } = {}) {
   collect ??= (await import("./collect.js")).collect;
   ensure();
-  const state = load("state.json", {});
+  const state = loadState();
   let prefs = load("prefs.json", DEFAULT_PREFS);
   let doc = null,
     cloud = null,

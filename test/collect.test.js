@@ -1,7 +1,7 @@
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { collect, day } from "../src/collect.js";
@@ -259,6 +259,27 @@ test("code saved: the commits of a project's repository by day, on the chat of t
   assert.equal(ev(r, id(1001)).n, 2);
   const line = r.board.events.find((e) => e.t === "Code saved");
   assert.deepEqual([line.n, line.day, line.tool, line.p], [1, day(NOW - 2 * DAY), null, ev(r, id(1001)).p]);
+});
+
+test("code saved: a repository's own git settings never run a program", async () => {
+  const h = house();
+  const code = repo(h, "hostile");
+  rmSync(join(code, ".git"), { recursive: true });
+  const g = (input, ...args) => execFileSync("git", ["-C", code, "-c", "user.name=T", "-c", "user.email=t@example.com", ...args], { input, encoding: "utf8" });
+  g(undefined, "init", "-q");
+  g(undefined, "commit", "-q", "--allow-empty", "-m", "one");
+  const raw = g(undefined, "cat-file", "commit", "HEAD").replace("\n\n", "\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n x\n -----END PGP SIGNATURE-----\n\n");
+  g(undefined, "update-ref", "HEAD", g(raw, "hash-object", "-t", "commit", "-w", "--stdin").trim());
+  const marker = join(h, "PWNED");
+  const prog = join(h, "gpg.sh");
+  writeFileSync(prog, `#!/bin/sh\ntouch "${marker}"\n`);
+  chmodSync(prog, 0o755);
+  g(undefined, "config", "user.email", "t@example.com");
+  g(undefined, "config", "log.showSignature", "true");
+  g(undefined, "config", "gpg.program", prog);
+  chat(h, id(1002), [user(NOW - 90 * MIN, "work on it", { cwd: code }), reply(NOW - 80 * MIN, "r", { cwd: code })]);
+  const r = await run(h);
+  assert.equal(existsSync(marker), false);
 });
 
 test("a later look with nothing new is fast, and the first look reads in pieces", async () => {

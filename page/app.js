@@ -8,7 +8,7 @@ const KEY = "desk.k", // the key K, base64url: only on this phone
   COPY = "desk.copy", // the last answer, for an instant start; dropped after 14 days
   KEEP = 14 * 864e5;
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
-const ui = { view: null, conn: "loading", copyAt: 0, sheet: null, chip: "", moving: null, renaming: null, saveErr: null, retry: false, pasteErr: "" };
+const ui = { view: null, conn: "loading", copyAt: 0, sheet: null, chip: "", moving: null, renaming: null, saveErr: null, note: "", retry: false, pasteErr: "" };
 let D = null, // the newest answer: { plain, now, live, board, prefs, phone }
   got = 0, // this device's clock when D.now was right
   K = null, // { box, door }
@@ -139,7 +139,7 @@ async function cycle() {
 // ---- drawing
 /** Replaces what is inside el, and keeps the focus and the rows that were opened. */
 function put(el, html) {
-  const open = [...el.querySelectorAll("details[open][data-k]")].filter((d) => d.checkVisibility()).map((d) => d.dataset.k),
+  const open = [...el.querySelectorAll("details[open][data-k]")].filter((d) => d.checkVisibility?.() ?? true).map((d) => d.dataset.k),
     focus = el.contains(document.activeElement) && document.activeElement.dataset.f,
     top = el.scrollTop;
   el.innerHTML = html;
@@ -174,7 +174,7 @@ function wires() {
     for (const li of tree.querySelectorAll(".node, .rest")) {
       const to = li.querySelector(".orb, .bunch"),
         from = li.parentElement.closest(".node, .rest")?.querySelector(".orb, .bunch") || tree.querySelector(".disc, .ring, .noplan");
-      if (!from || !to.checkVisibility()) continue;
+      if (!from || !(to.checkVisibility?.() ?? true)) continue;
       const a = from.getBoundingClientRect(),
         b = to.getBoundingClientRect(),
         x = a.left + Math.min(a.width, a.height) / 2 - box.left,
@@ -251,6 +251,7 @@ function update() {
 // ---- what a person changes. It shows at once, then it is saved; a failed save says so.
 function change(fn) {
   const p = structuredClone(D.prefs);
+  ui.note = "";
   fn(p);
   p.at = Math.max(Date.now(), D.prefs.at + 1);
   D.prefs = fixPrefs(p);
@@ -294,7 +295,7 @@ const DO = {
   size: (p, { k, id }) => (mine(p, k, id).size = mine(p, k, id).size === "big" ? "small" : "big"),
   up: (p, { k, id }) => move(p, k, id, -1),
   down: (p, { k, id }) => move(p, k, id, 1),
-  hide: (p, { id }) => ((p.projects[id] = { ...p.projects[id], hide: true }), $("#sheet").close()),
+  hide: (p, { id }) => ((p.projects[id] = { ...p.projects[id], hide: true }), $("#sheet").close(), (ui.note = `Hid ${M.P(id).name}. Show it again in Settings.`)),
   show: (p, { id }) => delete p.projects[id]?.hide,
   to: (p, { id, p: to }) => ((p.chats[id] = { ...p.chats[id], p: to }), (ui.moving = null)),
   open: (p, { v }) => (p.open = v === "days" ? "days" : "now"),

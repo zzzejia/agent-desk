@@ -7,7 +7,7 @@ import { spawnSync } from "node:child_process";
 import { derive, door, lock, newKey, unlock } from "../src/crypto.js";
 import { plan } from "../src/autostart.js";
 import { DEFAULT_PREFS, demoSource, hostOk, listen, prefsOk } from "../src/server.js";
-import { copyApp, foreign, load, log, path, save, wipe } from "../src/store.js";
+import { copyApp, foreign, load, loadState, log, path, save, wipe } from "../src/store.js";
 
 const tmp = (n) => mkdtempSync(join(tmpdir(), `ad-${n}-`));
 
@@ -20,6 +20,18 @@ test("store: private folder, private key file, atomic save, small log", () => {
   assert.equal(statSync(path("cloud.json")).mode & 0o777, 0o600);
   for (let i = 0; i < 3000; i++) log("x".repeat(50));
   assert.ok(statSync(path("log.txt")).size < 110_000);
+});
+
+test("store: a state file that does not read is kept aside, not written over", () => {
+  process.env.AGENT_DESK_HOME = join(tmp("bad"), "desk");
+  save("state.json", {});
+  writeFileSync(path("state.json"), "null");
+  assert.deepEqual(loadState(), {});
+  assert.equal(load("state.json.bad"), null);
+  assert.equal(statSync(path("state.json.bad")).size, 4);
+  save("state.json", { a: 1 });
+  assert.deepEqual(loadState(), { a: 1 });
+  assert.deepEqual(foreign(), []);
 });
 
 test("store: a folder with someone else's files is noticed, and removing leaves them", () => {

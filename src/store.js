@@ -25,7 +25,7 @@ export function ensure() {
   chmodSync(home(), 0o700);
 }
 
-const OURS = ["app", "deploy", "agent-desk", "state.json", "prefs.json", "cloud.json", "log.txt"];
+const OURS = ["app", "deploy", "agent-desk", "state.json", "state.json.bad", "prefs.json", "cloud.json", "log.txt"];
 const mine = (f) => (f === "app" ? existsSync(path("app", "bin", "agent-desk.js")) : f === ".DS_Store" || OURS.includes(f.replace(/\.tmp$/, "")));
 
 // What is in the folder that this program did not write. AGENT_DESK_HOME could point anywhere.
@@ -46,6 +46,19 @@ export function load(name, fallback = null) {
   } catch {
     return fallback;
   }
+}
+
+// The saved totals cannot be rebuilt (the agents delete old files), so a file that does not read is kept aside, never written over.
+export function loadState() {
+  const s = load("state.json", undefined);
+  if (s && typeof s === "object" && !Array.isArray(s)) return s;
+  if (existsSync(path("state.json"))) {
+    try {
+      renameSync(path("state.json"), path("state.json.bad"));
+      log("state.json could not be read; kept as state.json.bad and started again");
+    } catch {}
+  }
+  return {};
 }
 
 // Write to a side file, then rename, so a crash never leaves half a file.

@@ -97,12 +97,16 @@ function line(ns, path, since, main, s, buf) {
   s.model = model ?? s.model;
   // One reply is written on several lines with the same id, and a chat resumed in a new file repeats old lines: it was paid for once, by the first file.
   const key = m.id || o.requestId || o.uuid;
-  if (m.usage && model && key && s.last && !ns.counted.has(key)) {
-    ns.counted.set(key, path);
+  if (m.usage && model && key && s.last) {
     const u = m.usage;
     const hour = count(u.cache_creation?.ephemeral_1h_input_tokens);
     const n = [count(u.input_tokens), Math.max(0, count(u.cache_creation_input_tokens) - hour), hour, count(u.cache_read_input_tokens), count(u.output_tokens)];
-    if (n.some(Boolean)) s.uses.push({ at: at || s.last, model, n });
+    const had = ns.counted.get(key) ?? ns.counted.set(key, { path, use: { at: at || s.last, model, n: n.map(() => 0) } }).get(key);
+    // a later line of the same reply holds the grown counts: keep the larger of each; a chat resumed in a new file repeats old lines the first file already paid for
+    if (had.path === path) {
+      had.use.n = had.use.n.map((x, i) => Math.max(x, n[i]));
+      if (had.use.n.some(Boolean) && !s.uses.includes(had.use)) s.uses.push(had.use);
+    }
   }
   if (main && o.isSidechain) return;
   let text = "";
@@ -253,7 +257,7 @@ async function readFile_(ns, path, st, since, main) {
   const mark = ns.marks.get(path) ?? ns.marks.set(path, {}).get(path);
   if (mark.state && mark.at === st.size && mark.ino === st.ino) return mark.state;
   const make = () => {
-    if (mark.state) for (const [k, p] of ns.counted) if (p === path) ns.counted.delete(k);
+    if (mark.state) for (const [k, c] of ns.counted) if (c.path === path) ns.counted.delete(k);
     return blank();
   };
   try {
@@ -293,7 +297,7 @@ export async function read({ home, now = Date.now(), since = now - 8 * DAY, cach
     const gone = new Set([...ns.marks.keys()].filter((p) => !seen.has(p)));
     if (gone.size) {
       for (const p of gone) ns.marks.delete(p);
-      for (const [k, p] of ns.counted) if (gone.has(p)) ns.counted.delete(k);
+      for (const [k, c] of ns.counted) if (gone.has(c.path)) ns.counted.delete(k);
     }
     const byApp = new Map(chats.map((c) => [c.rec?.app, c]));
     for (const c of chats) {

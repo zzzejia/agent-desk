@@ -16,21 +16,21 @@ const REPO = "github:zzzejia/agent-desk#main";
 const say = (s = "") => console.log(s);
 const HELP = `agent-desk: a phone page for your coding agents
 
-  agent-desk                  set everything up (first time) or update it
+  agent-desk                  set up and start it (run it through npx the first time)
   agent-desk phone            put it on your phone: deploy to your Cloudflare account, show the QR code
         --domain desk.example.com   use your own domain (it must be on that Cloudflare account)
         --name my-desk              name the Worker something else (default agent-desk)
         --new-key                   lock out phones that were paired before
   agent-desk status           is it running, is the phone page reachable
-  agent-desk stop | start     stop it, or start it again
+  agent-desk stop | start     stop it until you next log in, or start it again
   agent-desk update           get the newest version
   agent-desk remove           take it all away, also from Cloudflare
   agent-desk run              what the start-with-the-computer entry runs (keep it open if you have none)
   agent-desk demo [kind]      the page with made-up data; nothing is read (full, empty, one, crowd, quiet, long, notools)`;
 
 const [major, minor] = process.versions.node.split(".").map(Number);
-if (major < 22 || (major === 22 && minor < 13)) {
-  console.error(`agent-desk needs Node 22.13 or newer (this is ${process.versions.node}). Get it at https://nodejs.org and run this again.`);
+if (major < 22 || (major === 22 && minor < 18)) {
+  console.error(`agent-desk needs Node 22.18 or newer (this is ${process.versions.node}). Get it at https://nodejs.org and run this again.`);
   process.exit(1);
 }
 
@@ -97,9 +97,10 @@ async function setup() {
 
   const p = plan();
   if (!p) say(`\nThis computer has no start-with-the-computer support here. Keep this running in a terminal: ${launcher} run`);
-  else if (!autostart.install(p)) say(`\nCould not start it with the computer. Run it by hand: ${launcher} run`);
+  const ok = p && autostart.install(p);
+  if (p && !ok) say(`\nCould not start it with the computer, so nothing is running now. Run it by hand: ${launcher} run`);
   let up = null;
-  for (let i = 0; i < 40 && p && !(up = await status()); i++) await deps.sleep(500);
+  for (let i = 0; i < 40 && ok && !(up = await status()); i++) await deps.sleep(500);
   const page = `http://127.0.0.1:${PORT}`;
   if (up) {
     say(`\nIt is running. Your page: ${page}`);
@@ -107,12 +108,12 @@ async function setup() {
       spawn(process.platform === "darwin" ? "open" : "xdg-open", [page], { stdio: "ignore", detached: true })
         .on("error", () => {})
         .unref();
-  } else if (p && (process.exitCode = 1)) say(`\nIt did not answer yet. Check ${path("log.txt")} or run: ${launcher} status`);
+  } else if (ok && (process.exitCode = 1)) say(`\nIt did not answer yet. Check ${path("log.txt")} or run: ${launcher} status`);
 
   if (load("cloud.json")) {
     say("\nUpdating your phone page too...");
     if (!(await phone())) process.exitCode = 1;
-  } else if (process.stdin.isTTY && (await ask("\nPut it on your phone too? It is locked on this computer first, then sent to your own Cloudflare account. [Y/n] ", true))) {
+  } else if (ok && process.stdin.isTTY && (await ask("\nPut it on your phone too? It is locked on this computer first, then sent to your own Cloudflare account. [Y/n] ", true))) {
     if (!(await phone())) process.exitCode = 1;
   } else say(`\nLater: ${launcher} phone`);
   const onPath = existsSync(join(bin, "agent-desk"));
@@ -124,7 +125,7 @@ async function stopIt() {
   if (p) autostart.stop(p);
   const s = await status();
   if (s?.pid) process.kill(s.pid, "SIGTERM");
-  say(s || p ? "Stopped. Start it again with: agent-desk start" : "It was not running.");
+  say(s || p ? "Stopped until you next log in. Start it again with: agent-desk start" : "It was not running.");
 }
 
 async function statusCmd() {

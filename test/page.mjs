@@ -222,7 +222,10 @@ if (want(3)) {
   await page.click('.pins .card:has-text("Garden shed") button');
   await page.click('.sheet [data-do="hide"]');
   check("hide: gone from Pinned and from the tree", !(await names()).some((t) => t.startsWith("Garden shed")) && (await page.locator('main .proj[data-p="shed"]').count()) === 0);
+  check("hide: a line says where it went", /Hid Garden shed\. Show it again in Settings/.test(await page.innerText(".banner")));
+  check("the drawn page has one h1", (await page.locator("h1").count()) === 1);
   await page.click('[data-sheet="settings"]');
+  check("tools found carry their mark", (await page.locator('.sheet .plain .mono').count()) > 0);
   check("hidden projects are listed in settings", (await page.locator('.sheet .plain:near(h4:text-is("Hidden projects")) li:has-text("Garden shed")').count()) === 1);
   await page.click('.sheet [data-do="show"]');
   await page.keyboard.press("Escape");

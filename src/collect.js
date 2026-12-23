@@ -170,7 +170,7 @@ function ledgerTotals(state, now) {
 function commits(root, now) {
   let r = repos.get(root);
   if (r && now - r.at < 10 * MIN) return r.days;
-  const run = (...args) => git("git", ["-C", root, ...args], { timeout: 8000, maxBuffer: 1 << 24 }).then((x) => x.stdout);
+  const run = (...args) => git("git", ["-C", root, "-c", "log.showSignature=false", ...args], { timeout: 8000, maxBuffer: 1 << 24 }).then((x) => x.stdout);
   const days = (async () => {
     const out = new Map();
     try {
