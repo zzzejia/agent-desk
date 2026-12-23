@@ -53,13 +53,31 @@ function build(now, kind) {
   };
   const days = Array.from({ length: 14 }, (_, i) => iso(now - (13 - i) * DAY));
   const tokens = days.flatMap((d, i) => ["claude", "codex", "antigravity"].map((tool, j) => {
-    const tok = Math.round((j === 0 ? 40e6 : j === 1 ? 22e6 : 6e6) * (0.3 + noise(tool + d, i) * 1.4) * (i === 13 ? 0.45 : 1));
+    // today is a fixed 38M, so the same demo adds up on any date
+    const tok = i === 13 ? [26e6, 9e6, 3e6][j] : Math.round((j === 0 ? 40e6 : j === 1 ? 22e6 : 6e6) * (0.3 + noise(tool + d, i) * 1.4));
     return [d, tool, tok, price(tok, tool === "codex" ? GPT : OPUS)];
   }));
-  const spentFor = (id, today, week) => {
-    const all = week * 2.4;
-    const m = (f, model) => [model, Math.round(all * f), price(all * f, model)];
-    return [id, { since: iso(now - 70 * DAY), today: [today, price(today, OPUS)], week: [week, price(week, OPUS)], all: [Math.round(all), price(all, OPUS)], models: [m(0.62, OPUS), m(0.38, GPT)] }];
+  // What the projects used adds up to the days: today is the last row of `tokens`, the week the last seven rows. The part each project
+  // takes is fixed; the last one takes what is left, so the sum is exact.
+  const SHARE = { kites: 42, lighthouse: 26, shed: 17, shop: 9, "one-offs": 6 };
+  const spentOf = (ids) => {
+    const total = (from) => tokens.filter((r) => r[0] >= iso(now - from * DAY)).reduce((t, r) => [t[0] + r[2], t[1] + r[3]], [0, 0]);
+    const all = ids.reduce((t, id) => t + SHARE[id], 0);
+    const cut = (from) => {
+      const [T, U] = total(from);
+      let t = 0, u = 0;
+      return ids.map((id, i) => {
+        const last = i === ids.length - 1;
+        const a = last ? T - t : Math.round((T * SHARE[id]) / all), b = last ? +(U - u).toFixed(4) : +((U * SHARE[id]) / all).toFixed(4);
+        t += a; u += b;
+        return [a, b];
+      });
+    };
+    const today = cut(0), week = cut(6);
+    return Object.fromEntries(ids.map((id, i) => {
+      const m = (f, model) => [model, Math.round(week[i][0] * 9 * f), +(week[i][1] * 9 * f).toFixed(4)];
+      return [id, { since: iso(now - 70 * DAY), today: today[i], week: week[i], all: [week[i][0] * 9, +(week[i][1] * 9).toFixed(4)], models: [m(0.62, OPUS), m(0.38, GPT)] }];
+    }));
   };
   const link = "https://claude.ai/code/demo";
 
@@ -82,10 +100,10 @@ function build(now, kind) {
   ];
   if (kind === "quiet") {
     events = quietEvents();
-    spent = Object.fromEntries([spentFor("kites", 0, 31e6), spentFor("shop", 0, 12e6), spentFor("shed", 0, 9e6)]);
+    spent = spentOf(["kites", "shop", "shed"]);
   } else if (kind === "one") {
     chats = [chat("solo", "kites", "Sew the tail of the big kite", { steps: [2, 5, "Cut the ribbon"], since: 25 })];
-    spent = Object.fromEntries([spentFor("kites", 2.4e6, 2.4e6)]);
+    spent = spentOf(["kites"]);
     projects = PROJECTS.slice(0, 1);
   } else if (kind === "crowd") {
     const pj = ["kites", "lighthouse", "shed", "shop"];
@@ -97,11 +115,11 @@ function build(now, kind) {
     jobs = Array.from({ length: 3 }, (_, i) => ({ ...chat(`j${i}`, pj[i], `Nightly check ${i + 1}`, { tool: "codex", up: "c" + i, model: GPT, since: 90 }), job: true, steps: null }));
     events = quietEvents();
     asks = [{ id: "a1", p: "kites", at: ago(40), t: "Sew the tail (1)", q: "Should the tail be two metres or three?", tool: "claude", link }];
-    spent = Object.fromEntries(pj.map((p, i) => spentFor(p, (5 + i) * 1e6, (40 + i * 7) * 1e6)));
+    spent = spentOf(pj);
   } else {
     // full, and long: six projects' worth of work in one afternoon
     const bump = (id, up, t, o) => helper(id, up, t, o);
-    const kite1 = chat("kite1", "kites", "Sew the tail of the big kite", { steps: [3, 5, "Cut the ribbon"], since: 76, per: 24, tok: 12e6, helpers: [bump("kh1", "kite1", "Find the best ribbon shop", { since: 14 }), bump("kh2", "kite1", "Measure the old tail", { since: 30 }), bump("kh3", "kite1", "Check three ribbon prices", { since: 8 }), bump("kh4", "kite1", "Read the sewing guide", { state: "done", since: 50 }), bump("kh5", "kite1", "Find a knot that holds", { state: "done", since: 60 })] });
+    const kite1 = chat("kite1", "kites", "Sew the tail of the big kite", { steps: [3, 5, "Cut the ribbon"], since: 76, per: 24, tok: 6e6, helpers: [bump("kh1", "kite1", "Find the best ribbon shop", { since: 14 }), bump("kh2", "kite1", "Measure the old tail", { since: 30 }), bump("kh3", "kite1", "Check three ribbon prices", { since: 8 }), bump("kh4", "kite1", "Read the sewing guide", { state: "done", since: 50 }), bump("kh5", "kite1", "Find a knot that holds", { state: "done", since: 60 })] });
     const kite2 = chat("kite2", "kites", "Test the new kite line in wind", { steps: [1, 4, "Pick a windy hill"], since: 41, per: 13, helpers: [bump("kh6", "kite2", "Forecast for Saturday", { state: "quiet", since: 20 })] });
     const kite3 = chat("kite3", "kites", "Chart the best kite days this month", { tool: "codex", model: GPT, since: 33, per: 9, up: "kite1" });
     const light1 = chat("light1", "lighthouse", "Print the lighthouse poster", { steps: [1, 4, "Choose the paper"], since: 41, per: 36, tok: 2.3e6, helpers: [bump("lh1", "light1", "Compare three printers", { model: GPT, since: 12 }), bump("lh2", "light1", "Check the paper sizes", { model: GPT, since: 10 })] });
@@ -116,7 +134,7 @@ function build(now, kind) {
       { id: "a1", p: "kites", at: ago(52), t: "Sew the tail of the big kite", q: "Should the tail be two metres or three? Three looks better, two is easier to carry.", tool: "claude", link },
       { id: "a2", p: "shed", at: ago(20), t: "Plan the shelves for the garden shed", q: "Do you want the shelves in pine or in painted plywood?", tool: "codex", link: null },
     ];
-    spent = Object.fromEntries([spentFor("kites", 129e6, 740e6), spentFor("lighthouse", 76e6, 430e6), spentFor("shed", 54e6, 300e6), spentFor("shop", 12e6, 90e6), spentFor("one-offs", 4e6, 40e6)]);
+    spent = spentOf(Object.keys(SHARE));
     pins = [
       { k: "project", id: "kites", size: "big", name: "Kite lab", hue: 3 },
       { k: "chat", id: "light1", size: "big", name: "Print the lighthouse poster", hue: 5 },

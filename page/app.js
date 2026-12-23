@@ -225,7 +225,7 @@ function update() {
     if (!$("[data-paste]")) pairScreen();
     return;
   }
-  if (!D && ui.conn === "starting") return say("Reading your agents’ files…", "The first read can take a minute when there is a lot of history. This page fills in by itself.");
+  if (!D && ui.conn === "starting") return say("Reading your agents’ files…", "Keep this page open. The first read can take a minute when there is a lot of history, and then this page fills in by itself.");
   if (!D) return ui.conn === "offline" ? say("Desk can’t be reached.", "Check that your computer is on and agent-desk is running, then try again.", `<button class="btn primary" data-do="retry">Try again</button>`) : 0;
   ui.view ??= D.prefs.open === "days" ? "days" : "now";
   setCut(ui.conn !== "ok");
@@ -236,10 +236,10 @@ function update() {
   const first = !drawn;
   drawn = key;
   put($("main"), mainHTML(ui));
-  grown.disconnect();
-  wires();
   const sheet = $("#sheet");
   if (sheet.open && document.activeElement?.tagName !== "INPUT") put(sheet, sheetHTML(ui.sheet)); // not under a name being typed
+  grown.disconnect();
+  wires();
   paint(false);
   if (first && ui.view === "now") grow();
 }

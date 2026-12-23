@@ -297,6 +297,7 @@ function doing(n) {
 }
 // What a chat (with the chats it started) or a helper used. A chat's own number holds its helpers already.
 const cost = (n) => n.kids.reduce((s, k) => (k.helper && !n.helper ? s : add2(s, cost(k))), n.flow ? [null, null] : [n.tok, n.usd, n.part]);
+const pnb = (p) => `<button class="pnb" data-sheet="project" data-id="${esc(p)}"><i class="dot"></i><span>${esc(M.P(p).name)}</span></button>`;
 const pinned = (k, id) => M.pins.find((p) => p.k === k && p.id === id);
 const act = (word, attrs, cls = "") => `<button class="btn ${cls}" data-do="${word}" ${attrs}>`;
 /** The buttons of one chat: pin it, make it big or small, move it, and the project it belongs to. */
@@ -348,13 +349,13 @@ const cluster = (key, l, words, cls) =>
   l.length ? `<li class="rest${cls}" ${H(l[0].p)}><details data-k="${esc(key)}"><summary data-f="${esc(key)}">${bunch(l)}<span class="nt"><span class="small">${words}</span>${plain(l.map(cost).reduce(add2, [null, null]), "small")}</span></summary><ul class="kids">${few(l)}</ul></details></li>` : "";
 const few = (l) => l.slice(0, 20).map(nodeHTML).join("") + (l.length > 20 ? `<li class="small older">and ${l.length - 20} older</li>` : "");
 const bunch = (l) => `<span class="bunch" aria-hidden="true">${l.slice(0, 4).map((n) => `<i>${mono(maker(n))}</i>`).join("")}</span>`;
-/** The projects with their top chats, and what each has at work. A project pinned big has its own card and is not here. */
+/** The projects with their top chats, and what each has at work. */
 function groups() {
   const by = new Map();
   for (const n of roots()) by.set(n.p, [...(by.get(n.p) || []), n]);
   return [...by].map(([p, l]) => ({ p: M.P(p), l, n: working(l), on: l.some(alive), last: Math.max(...l.map((n) => count(n.last))) }));
 }
-const bigProjects = () => new Set(M.pins.filter((x) => x.k === "project" && x.size === "big").map((x) => x.id));
+const pinnedProjects = () => new Set(M.pins.filter((x) => x.k === "project").map((x) => x.id)); // pinned, small or big: it lives under Pinned and nowhere else
 
 // ---- Pinned: cards in two columns. Big takes both, small one.
 function projectCard(pin) {
@@ -377,8 +378,8 @@ function chatCard(pin) {
     big = pin.size === "big";
   if (!n) return `<li class="card${big ? " big" : ""}" data-h="${pin.hue}"><button class="cardb" data-sheet="chat" data-id="${esc(pin.id)}"><span class="cname"><i class="dot"></i>${esc(pin.name || "Chat")}</span><span class="small">No work in the last 8 days</span></button></li>`;
   const state = n.run && !M.off ? `working ${lv("ran:" + n.id, "num")}` : Number.isFinite(n.last) ? `ended ${whenWords(n.last)}` : "ended";
-  if (!big) return `<li class="card${n.run && !M.off ? " liveb" : ""}" ${H(n.p)}><button class="cardb" data-sheet="chat" data-id="${esc(n.id)}" data-f="pc:${esc(n.id)}"><span class="cname">${esc(n.t)}</span><span class="small"><span class="pn">${esc(M.P(n.p).name)}</span> · ${state}</span><span class="small cnum">${both("amt:" + n.id)}</span></button></li>`;
-  return `<li class="card big proj${n.run && !M.off ? " liveb" : ""}" ${H(n.p)}><button class="lrow" data-sheet="chat" data-id="${esc(n.id)}" data-f="pc:${esc(n.id)}">${ring(n)}<span class="lbody"><b>${esc(n.t)}</b><span class="small"><span class="pn">${esc(M.P(n.p).name)}</span> · ${state}</span>
+  if (!big) return `<li class="card${n.run && !M.off ? " liveb" : ""}" ${H(n.p)}>${pnb(n.p)}<button class="cardb" data-sheet="chat" data-id="${esc(n.id)}" data-f="pc:${esc(n.id)}"><span class="cname">${esc(n.t)}</span><span class="small">${state}</span><span class="small cnum">${both("amt:" + n.id)}</span></button></li>`;
+  return `<li class="card big proj${n.run && !M.off ? " liveb" : ""}" ${H(n.p)}>${pnb(n.p)}<button class="lrow" data-sheet="chat" data-id="${esc(n.id)}" data-f="pc:${esc(n.id)}">${ring(n)}<span class="lbody"><b>${esc(n.t)}</b><span class="small">${state}</span>
     ${n.steps && n.steps[2] ? `<span class="small step">${n.run && !M.off ? "Now" : "Last"}: ${esc(n.steps[2])}</span>` : ""}${n.run && n.min ? `<span class="rate">${spark(n)}${both("pm:" + n.id, "small up")}</span>` : `<span class="small">${both("amt:" + n.id)}</span>`}</span></button>
     ${n.kids.length ? `<ul class="kids roots">${branch("c:" + n.id, n.kids)}</ul>` : ""}</li>`;
 }
@@ -391,14 +392,16 @@ function pinnedHTML() {
 
 // ---- Now
 function nowTree() {
-  const hid = bigProjects(),
+  const hid = pinnedProjects(),
     gs = groups().filter((g) => !hid.has(g.p.id) && !g.p.hide),
     on = gs.filter((g) => g.on).sort((x, y) => y.n - x.n || x.p.name.localeCompare(y.p.name)),
     still = gs.filter((g) => !g.on).sort((x, y) => y.last - x.last),
     n = sum(on.map((g) => g.n)),
-    other = M.pins.length ? "Nothing else at work" : "Nobody at work";
-  const head = `<div class="dh"><h2>${M.off ? "Last known" : n ? `${n} at work` : other}</h2></div>`;
-  const trees = on.map(({ p, l, n }) => `<section class="proj" data-p="${esc(p.id)}" ${H(p.id)}><button class="phead" data-sheet="project" data-id="${esc(p.id)}" data-f="proj:${esc(p.id)}"><i class="disc"></i><b>${esc(p.name)}</b><span class="sums">${M.spent[p.id] ? both("today:" + p.id) : ""}<span class="small">${n && !M.off ? n + " at work" : ""}</span></span></button><ul class="kids roots">${branch("p:" + p.id, l)}</ul></section>`).join("");
+    cut = M.pins.some((x) => x.k === "chat" || shown(x.id)); // with pins this is "everything else", and the cards above hold the rest
+  const word = cut ? "Everything else" : M.off ? "Last known" : n ? `${n} at work` : "Nobody at work",
+    aside = cut ? (M.off ? "last known" : n ? `${n} at work` : "") : "";
+  const head = cut && !on.length ? "" : `<div class="dh"><h2>${word}</h2>${aside ? `<span class="dim">${aside}</span>` : ""}</div>`;
+  const trees = on.map(({ p, l, n }) => `<section class="proj" data-p="${esc(p.id)}" ${H(p.id)}><button class="phead" data-sheet="project" data-id="${esc(p.id)}" data-f="proj:${esc(p.id)}"><i class="disc"></i><b>${esc(p.name)}</b><span class="sums">${M.spent[p.id] ? both("today:" + p.id) : ""}<span class="small">${[M.spent[p.id] && "today", n && !M.off && n + " at work"].filter(Boolean).join(" · ")}</span></span></button><ul class="kids roots">${branch("p:" + p.id, l)}</ul></section>`).join("");
   const earlier = still.length
     ? fold("earlier", "more", `<span>Earlier, last 8 days</span><span class="small">${plural(still.length, "project")}</span>`, `<div class="trees">${still.map(({ p, l }) => `<details class="fold proj" data-k="q:${esc(p.id)}" ${H(p.id)}><summary data-f="q:${esc(p.id)}"><i class="disc"></i><span class="fname">${esc(p.name)}</span>${bunch(l)}${M.spent[p.id] ? both("week:" + p.id, "small up") : ""}</summary><ul class="kids roots">${few([...l].sort((x, y) => count(y.last) - count(x.last)))}</ul></details>`).join("")}</div>`)
     : "";
@@ -503,19 +506,21 @@ const sheetBody = {
       const evs = M.events.filter((e) => e.p === id && e.day === day);
       return evs.length ? `<h3 class="day">${dayWord(day)}</h3><ul class="lines">${evs.map((e) => lineHTML(e, { project: false })).join("")}</ul>` : "";
     });
+    const g = groups().find((x) => x.p.id === id),
+      tree = pin && pin.size === "small" && g && g.on ? `<section class="proj" data-p="${esc(id)}"><p class="phead"><i class="disc"></i><b>${M.off ? "Last known" : "At work now"}</b></p><ul class="kids roots">${branch("p:" + id, g.l)}</ul></section>` : ""; // a small card holds no tree: it is here
     return `<div ${H(id)}><p class="pname"><i class="dot"></i>${esc(p.name)}</p>
       ${s ? sumTable([["Today", s.today || [null, null]], ["7 days", s.week || [null, null]], [`All, since ${dateWords(s.since).slice(4)}`, whole(s)]]) : ""}
       <div class="acts">${act(pin ? "unpin" : "pin", `${at} data-f="pin:${esc(id)}"`)}${pin ? "Unpin" : "Pin"}</button>
       ${pin ? `${act("size", at)}${pin.size === "big" ? "Make small" : "Make big"}</button>${i > 0 ? `${act("up", at)}Move up</button>` : ""}${i < M.pins.length - 1 ? `${act("down", at)}Move down</button>` : ""}` : ""}
       ${act("renaming", `${at} aria-expanded="${renaming}"`)}Rename</button>${act("hide", at)}Hide</button></div>
       ${renaming ? `<form class="rename" data-rename="${esc(id)}"><label class="small" for="rn">New name</label><input id="rn" name="n" value="${esc(p.name)}" maxlength="80" autocomplete="off" enterkeyhint="done"><button class="btn primary">Save</button></form>` : ""}
-      ${days.join("") || `<p class="dim empty">Nothing finished in these 8 days.</p>`}</div>`;
+      ${tree}${days.join("") || `<p class="dim empty">Nothing finished in these 8 days.</p>`}</div>`;
   },
   // one chat: the same as when its row is opened in the tree
   chat(id) {
     const n = M.nodes.get(id);
     if (!n) return `<h3>${esc(pinned("chat", id)?.name || "This chat")}</h3><p class="dim">It has not worked in the last 8 days.</p>${act("unpin", `data-k="chat" data-id="${esc(id)}"`)}Unpin</button>`;
-    return `<div class="liveb${M.off ? " off" : ""}" ${H(n.p)}><p class="pname"><i class="dot"></i>${esc(M.P(n.p).name)}</p><h3>${esc(n.t)}</h3><p class="dim">${M.off ? `Last heard from at ${M.hhmm(M.at)}` : n.run ? "Working" : "Ended"}</p><div class="ninfo flat">${nodeInfo(n)}</div></div>`;
+    return `<div class="liveb${M.off ? " off" : ""}" ${H(n.p)}>${pnb(n.p)}<h3>${esc(n.t)}</h3><p class="dim">${M.off ? `Last heard from at ${M.hhmm(M.at)}` : n.run ? "Working" : "Ended"}</p><div class="ninfo flat">${nodeInfo(n)}</div></div>`;
   },
   // what a dollar means here, and every project side by side
   money() {

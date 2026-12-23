@@ -186,7 +186,7 @@ for (const kind of Object.keys(SAYS)) {
   const pinned = () => page.locator(".pins .card").evaluateAll((l) => l.map((c) => ({ big: c.classList.contains("big"), t: c.querySelector(".cname, .phead b, .lbody b").textContent })));
   const names = async () => (await pinned()).map((c) => c.t);
   check("starts with the demo's pins", (await names()).join("|").includes("Kite lab") && (await names()).join("|").includes("Corner shop"), (await names()).join("|"));
-  check("a project pinned big is not in the tree twice", (await page.locator('.trees > .proj[data-p="kites"]').count()) === 0);
+  check("a pinned project, small or big, is not in the tree again", (await page.locator('.trees > .proj[data-p="kites"], .trees > .proj[data-p="shed"], .trees > .proj[data-p="shop"]').count()) === 0);
 
   // pin a project (One-offs), make it big
   await page.click('.trees .proj[data-p="one-offs"] > .phead');
@@ -211,25 +211,29 @@ for (const kind of Object.keys(SAYS)) {
   await page.click('summary[data-f="n:ag1"]');
   await page.click('.ninfo [data-do="pin"][data-id="ag1"]');
   check("pin a chat from its opened row", (await names()).some((t) => t.startsWith("Sort the seed packets")));
-  await page.click('.pins .card:has-text("Sort the seed packets") button');
+  await page.click('.pins .card:has-text("Sort the seed packets") .lrow, .pins .card:has-text("Sort the seed packets") .cardb');
   await page.click('.sheet [data-do="size"]');
   check("make a chat big: it holds a ring or a plain mark and its numbers", (await page.locator('.pins .card.big:has-text("Sort the seed packets") .lrow').count()) === 1);
   await page.keyboard.press("Escape");
   // hide, then show again from settings
   await page.click('.pins .card:has-text("Garden shed") button');
   await page.click('.sheet [data-do="hide"]');
-  check("hide: gone from Pinned and from the tree", !(await names()).some((t) => t.startsWith("Garden shed")) && (await page.locator('.proj[data-p="shed"]').count()) === 0);
+  check("hide: gone from Pinned and from the tree", !(await names()).some((t) => t.startsWith("Garden shed")) && (await page.locator('main .proj[data-p="shed"]').count()) === 0);
   await page.click('[data-sheet="settings"]');
   check("hidden projects are listed in settings", (await page.locator('.sheet .plain:near(h4:text-is("Hidden projects")) li:has-text("Garden shed")').count()) === 1);
   await page.click('.sheet [data-do="show"]');
   await page.keyboard.press("Escape");
   check("show again: it is back in Pinned", (await names()).some((t) => t.startsWith("Garden shed")));
   // move a chat to another project
-  await page.click('summary[data-f="n:shed1"]');
-  await page.click('.ninfo [data-do="moving"][data-id="shed1"]');
-  await page.click('.pick [data-do="to"][data-id="shed1"][data-p="shop"]');
-  await page.waitForFunction(() => document.querySelector('.proj[data-p="shop"] [data-f="n:shed1"]') || document.querySelector('.card [data-f="n:shed1"]'));
-  check("move a chat: it stands under its new project", (await page.locator('.proj[data-p="shop"] summary[data-f="n:shed1"], .proj[data-p="shop"] details[data-k="n:shed1"]').count()) >= 1);
+  await page.click('.pins .card:has-text("Garden shed") .cardb');
+  await page.click('.sheet summary[data-f="n:shed1"]');
+  await page.click('.sheet [data-do="moving"][data-id="shed1"]');
+  await page.click('.sheet .pick [data-do="to"][data-id="shed1"][data-p="shop"]');
+  await page.waitForFunction(() => !document.querySelector('.sheet details[data-k="n:shed1"]'));
+  await page.keyboard.press("Escape");
+  await page.click('.pins .card:has-text("Corner shop") .cardb');
+  check("move a chat: it stands under its new project", (await page.locator('.sheet details[data-k="n:shed1"]').count()) === 1);
+  await page.keyboard.press("Escape");
   // dollars off, opens on days
   await page.click('[data-sheet="settings"]');
   await page.click('.sheet [data-do="dollars"][data-v="false"]');
@@ -245,7 +249,10 @@ for (const kind of Object.keys(SAYS)) {
   check("opens on: Days after a reload", (await page.getAttribute('[data-view="days"]', "aria-pressed")) === "true");
   await page.click('[data-view="now"]');
   await settle(page, 300);
-  check("kept after a reload: the pins, the name, the move", (await names()).some((t) => t.startsWith("Beacon")) && (await names()).some((t) => t.startsWith("Sort the seed")) && (await page.locator('.proj[data-p="shop"] details[data-k="n:shed1"]').count()) === 1);
+  check("kept after a reload: the pins, the name, the move", (await names()).some((t) => t.startsWith("Beacon")) && (await names()).some((t) => t.startsWith("Sort the seed")) && true);
+  await page.click('.pins .card:has-text("Corner shop") .cardb');
+  check("kept after a reload: the moved chat", (await page.locator('.sheet details[data-k="n:shed1"]').count()) === 1);
+  await page.keyboard.press("Escape");
   await shot(page, "flow-kept-after-reload");
   await audit(page, "after the changes");
 
@@ -400,13 +407,84 @@ for (const kind of Object.keys(SAYS)) {
   srv.starting = true;
   const page = await open(srv, { quiet: /503/ });
   const t = await text(page);
-  check("starting: says it is reading, not that it cannot be reached", /Reading your agents/.test(t) && !/can’t be reached/.test(t), t.slice(0, 120));
+  check("starting: says it is reading, not that it cannot be reached", /Reading your agents/.test(t) && /Keep this page open/.test(t) && !/can’t be reached/.test(t), t.slice(0, 120));
   await shot(page, "starting");
   srv.starting = false;
   await page.waitForSelector(".top", { timeout: 6000 }).catch(() => {});
   check("starting: fills in by itself when the first read is done", (await text(page)).includes("Kite lab"));
   await page.ctx.close();
   srv.close();
+}
+
+// ---- 8. the refinements: one place for a pin, a clear heading, today named, one baseline, numbers that add up, whole rows, project from a chat
+{
+  const d = demo(Date.now(), "full"), sum = (l) => l.reduce((x, y) => x + y, 0);
+  const rows = (n) => d.board.tokens.slice(-3 * n);
+  const spent = Object.values(d.live.spent);
+  check("the demo's projects add up to today", sum(spent.map((x) => x.today[0])) === sum(rows(1).map((r) => r[2])) && Math.abs(sum(spent.map((x) => x.today[1])) - sum(rows(1).map((r) => r[3]))) < 0.01);
+  check("the demo's projects add up to the week", sum(spent.map((x) => x.week[0])) === sum(rows(7).map((r) => r[2])));
+  check("no chat of the demo used more than its project did today", d.live.chats.filter((c) => c.run).every((c) => c.tok <= d.live.spent[c.p].today[0]));
+
+  const srv = await serve();
+  const page = await open(srv);
+  await settle(page);
+  const heads = () => page.locator(".trees").first().evaluate((t) => t.previousElementSibling.innerText);
+  check("with pins the heading says it is everything else, and how many work", /Everything else/.test(await heads()) && /\d+ at work/.test(await heads()), await heads());
+  check("a tree's right-hand number says today", /today/.test(await page.innerText('.trees .proj .sums')));
+  check("a small pinned project is in Pinned only", (await page.locator('.pins .card:not(.big):has-text("Garden shed")').count()) === 1 && (await page.locator('main .proj[data-p="shed"]').count()) === 0);
+  await page.click('.pins .card:has-text("Garden shed") .cardb');
+  await settle(page, 500);
+  const order = await page.evaluate(() => { const s = document.querySelector("#sheet"), t = s.querySelector(".proj .node"), l = s.querySelector(".day, .lines"); return { tree: !!t, wires: s.querySelectorAll(".proj .wire").length, above: !l || !!(t && t.compareDocumentPosition(l) & Node.DOCUMENT_POSITION_FOLLOWING) }; });
+  check("a small card opens a sheet with the live tree, above what it finished", order.tree && order.above && order.wires > 0, JSON.stringify(order));
+  await audit(page, "small project sheet");
+  await shot(page, "project-small-sheet");
+  // the same line in a sheet and in Days: name, time and tool mark on one baseline
+  const level = () => page.evaluate(() => {
+    const base = (n) => { const r = document.createRange(); r.selectNodeContents(n); return r.getBoundingClientRect().bottom; };
+    const out = [];
+    for (const line of document.querySelectorAll(".lines .small:has(.mono)")) {
+      if (!line.checkVisibility()) continue;
+      const mono = line.querySelector(".mono"), text = [...line.childNodes].find((n) => n.nodeType === 3 && /\d\d:\d\d/.test(n.nodeValue)), pn = line.querySelector(".pn");
+      const m = base(mono.firstChild);
+      out.push([pn && Math.abs(base(pn.firstChild) - m), text && Math.abs(base(text) - m)].filter((x) => x !== null).every((x) => x < 1.5));
+    }
+    return out;
+  });
+  const inSheet = await level();
+  check("a sheet's small lines share a baseline", inSheet.length > 0 && inSheet.every(Boolean), String(inSheet));
+  await page.keyboard.press("Escape");
+  await page.click('[data-view="days"]');
+  const inDays = await level();
+  check("Days' small lines share a baseline", inDays.length > 0 && inDays.every(Boolean), String(inDays));
+  await page.click('[data-view="now"]');
+  // buttons: a lone last one takes its row
+  await page.click('.pins .card.big:has-text("Kite lab") .phead');
+  const acts = await page.evaluate(() => { const a = document.querySelector(".sheet .acts"), b = [...a.children], last = b.at(-1).getBoundingClientRect(); return { n: b.length, full: Math.abs(last.width - a.getBoundingClientRect().width) < 1.5 }; });
+  check("a lone last button fills its row", acts.n % 2 === 0 || acts.full, JSON.stringify(acts));
+  await page.keyboard.press("Escape");
+  // the project of a pinned chat opens from its card, so it can be pinned when it has no other chat
+  check("the lighthouse has no tree of its own: its only chat is pinned", (await page.locator('.trees .proj[data-p="lighthouse"]').count()) === 0);
+  await page.click('.pins .card:has-text("Print the lighthouse") .pnb');
+  check("a pinned chat's project name opens that project's sheet", /Lighthouse/.test(await page.innerText("#sheet")) && (await page.locator('.sheet [data-do="pin"][data-k="project"]').count()) === 1);
+  await page.click('.sheet [data-do="pin"]');
+  check("so that project can be pinned", (await page.locator('.pins .card:has-text("Lighthouse")').count()) >= 2);
+  await page.ctx.close();
+  srv.close();
+
+  // no pins: the heading is the plain count; everything pinned: no empty heading
+  const bare = await serve({ mutate: (x) => ((x.prefs.pins = []), x) });
+  const p2 = await open(bare);
+  await settle(p2);
+  check("without pins the heading is the plain count", /^\d+ at work$/.test((await p2.innerText(".dh h2")).trim()), await p2.innerText(".dh h2"));
+  await p2.ctx.close();
+  bare.close();
+  const all = await serve({ mutate: (x) => ((x.prefs.pins = x.board.projects.map((q) => ({ k: "project", id: q.id, size: "small", name: q.name, hue: q.hue }))), x) });
+  const p3 = await open(all);
+  await settle(p3);
+  check("when everything at work is pinned there is no heading over nothing", (await p3.locator("main .trees > .proj").count()) === 0 && (await p3.locator(".trees").first().evaluate((t) => !t.previousElementSibling || !/Everything else/.test(t.previousElementSibling.innerText))) );
+  await shot(p3, "now-all-pinned");
+  await p3.ctx.close();
+  all.close();
 }
 
 await browser.close();
