@@ -340,6 +340,11 @@ test("phone: more than one account asks which", async () => {
 });
 
 test("phone: says what to do for no network, no workers.dev name, no account, a failed login", async () => {
+  const cut = harness({ whoami: [{ err: "npm error code ENOENT\nnpm error path /x/.npm/_npx/1/package.json" }] }); // a first download that was cut off
+  assert.equal((await phone({ dir: fresh(), root: root() }, cut.d)).ok, false);
+  assert.match(cut.said.join("\n"), /Delete the folder ~\/\.npm\/_npx/);
+  assert.ok(!cut.calls.some((c) => c.args[0] === "login"));
+
   let h = harness({ whoami: [{ err: "fetch failed: getaddrinfo ENOTFOUND api.cloudflare.com" }] });
   assert.equal((await phone({ dir: fresh(), root: root() }, h.d)).ok, false);
   assert.match(h.said.join(""), /Cannot reach Cloudflare/);

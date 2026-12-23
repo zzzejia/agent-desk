@@ -37,6 +37,8 @@ export function wr(args, { cwd, env = {}, capture = false } = {}) {
 export function explain(text) {
   if (/ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ETIMEDOUT|fetch failed|network|getaddrinfo/i.test(text))
     return "Cannot reach Cloudflare. Check your internet connection and run this again.";
+  if (/npm (error|ERR!)/.test(text))
+    return "npm could not fetch Cloudflare's own tool (an earlier download may have been cut off). Delete the folder ~/.npm/_npx, which only holds downloaded copies, and run this again.";
   if (/workers\.dev subdomain/i.test(text))
     return `Your Cloudflare account has no workers.dev name yet. Pick one at ${DASH}/?to=/:account/workers/onboarding (free), then run this again.`;
   if (/domain|zone/i.test(text))
@@ -137,7 +139,7 @@ export async function phone({ name, domain, newKey: fresh, yes, dir = path("depl
   };
   say("Checking your Cloudflare login (the first time this downloads Cloudflare's own tool, which can take a minute)...");
   let me = await who();
-  if (me?.err !== undefined && /network|ENOTFOUND|fetch failed|EAI_AGAIN/i.test(me.err + me.out)) return fail(say, explain(me.err));
+  if (me?.err !== undefined && /network|ENOTFOUND|fetch failed|EAI_AGAIN|npm (error|ERR!)/i.test(me.err + me.out)) return fail(say, explain(me.err));
   if (!me?.loggedIn) {
     say(`\nYou are not logged in to Cloudflare yet. A browser window will open.
 No Cloudflare account? You can make one there. It is free. Come back here when it says you are logged in.\n`);
