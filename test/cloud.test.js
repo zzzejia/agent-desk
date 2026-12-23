@@ -49,7 +49,7 @@ test("worker: boxes go in and come out, prefs only when newer", async () => {
   assert.equal((await put(e, "live", 4, "b2xk")).status, 200); // live is taken as it comes
   assert.equal((await put(e, "prefs", 10, "bmV3")).status, 200);
   const stale = await put(e, "prefs", 9, "b2xk");
-  assert.deepEqual(await stale.json(), { ok: true, kept: true });
+  assert.equal(stale.status, 409); // the sender learns that it was not saved
   const all = await (await call(e, "/api/all")).json();
   assert.equal(all.boxes.live.body, "b2xk");
   assert.deepEqual(all.boxes.prefs, { at: 10, body: "bmV3" });
@@ -133,6 +133,11 @@ test("run: sends live every time, board when it changed, and takes newer setting
   assert.equal(r.status, 200);
   await new Promise((r) => setTimeout(r, 200));
   assert.equal((await link({ address: "x.test", key }, fetch).prefs()).at, 900);
+  // the phone was faster: an older change made here gives way at once
+  await link({ address: "x.test", key }, fetch).put("prefs", { ...all.prefs, at: 2000, open: "now" });
+  await globalThis.fetch(`http://127.0.0.1:${port}/api/prefs`, { method: "PUT", headers: { "X-Desk": "1" }, body: JSON.stringify({ ...all.prefs, at: 1500 }) });
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(load("prefs.json").at, 2000);
   stop();
 });
 
@@ -167,7 +172,7 @@ const root = () => {
   writeFileSync(join(r, "page", "index.html"), "<p>hi</p>");
   return r;
 };
-function harness({ whoami = [{ loggedIn: true, accounts: [{ id: "acc1", name: "Me" }] }], versions = null, answers = [], deployFail = null, up = true } = {}) {
+function harness({ whoami = [{ loggedIn: true, accounts: [{ id: "acc1", name: "Me" }] }], versions = null, answers = [], deployFail = null, up = true, dbs = [] } = {}) {
   const calls = [],
     said = [],
     asked = [];
@@ -194,6 +199,8 @@ function harness({ whoami = [{ loggedIn: true, accounts: [{ id: "acc1", name: "M
         if (who.length > 1) who.shift();
         return { code: 0, out: "", err: "" };
       }
+      if (args[0] === "d1") return { code: 0, out: JSON.stringify(dbs.map((name) => ({ name }))), err: "" };
+      if (versions === "garbled" && args[0] === "versions") return { code: 0, out: "All is well.", err: "" };
       if (args[0] === "versions")
         return versions === "missing" || !versions
           ? { code: 1, out: "", err: "A request to the Cloudflare API failed. [code: 10007]" }
@@ -271,6 +278,30 @@ test("phone: a Worker of ours from another computer asks first", async () => {
   assert.match(h.said.join("\n"), /one computer/);
   h = harness({ versions: mine, answers: [true] });
   assert.equal((await phone({ dir: fresh(), root: root() }, h.d)).ok, true);
+});
+
+test("phone: an answer it cannot read, or a database that is not ours, changes nothing", async () => {
+  for (const o of [{ versions: "garbled" }, { dbs: ["agent-desk"] }]) {
+    const h = harness(o);
+    assert.equal((await phone({ dir: fresh(), root: root() }, h.d)).ok, false);
+    assert.ok(!h.calls.some((c) => c.args[0] === "deploy"));
+    assert.match(h.said.join(""), /[Nn]othing was changed/);
+  }
+  // a first try that failed after making the database can be repeated
+  const dir = fresh();
+  assert.equal((await phone({ dir, root: root() }, harness({ deployFail: "something strange" }).d)).ok, false);
+  assert.equal((await phone({ dir, root: root() }, harness({ dbs: ["agent-desk"] }).d)).ok, true);
+});
+
+test("phone: an update keeps the person's own domain", async () => {
+  const dir = fresh(),
+    rt = root(),
+    ours = [{ annotations: { "workers/tag": "agent-desk" } }];
+  await phone({ dir, root: rt, domain: "desk.example.com" }, harness().d);
+  await phone({ dir, root: rt }, harness({ versions: ours }).d);
+  assert.equal(JSON.parse(readFileSync(join(dir, "wrangler.json"))).routes[0].pattern, "desk.example.com");
+  await phone({ dir, root: rt }, harness({ versions: ours }).d);
+  assert.equal(load("cloud.json").domain, "desk.example.com");
 });
 
 test("phone: more than one account asks which", async () => {

@@ -47,6 +47,16 @@ export function explain(text) {
   return "Cloudflare stopped with the message above. Run this again; if it keeps failing, open an issue and paste that message (it holds no key).";
 }
 
+const UNREADABLE = "Cloudflare's tool gave an answer that agent-desk cannot read, so nothing was changed. Run `agent-desk update` and try again.";
+
+const tried = (dir, name) => {
+  try {
+    return JSON.parse(readFileSync(join(dir, "wrangler.json"), "utf8")).name === name;
+  } catch {
+    return false;
+  }
+};
+
 // Writes the folder wrangler deploys from. Keeps the database id wrangler wrote last time.
 export function prepare({ dir, name, word, domain = null, root = ROOT }) {
   mkdirSync(dir, { recursive: true });
@@ -117,6 +127,7 @@ export async function phone({ name, domain, newKey: fresh, yes, dir = path("depl
   const worker = name || was?.worker || "agent-desk";
   const key = fresh || !was ? newKey() : was.key;
   const { word } = derive(key);
+  if (!domain && worker === was?.worker) domain = was.domain; // an update keeps the person's own address
   const env = {};
   if (was?.account) env.CLOUDFLARE_ACCOUNT_ID = was.account;
 
@@ -152,9 +163,10 @@ No Cloudflare account? You can make one there. It is free. Come back here when i
 
   // Never write over a Worker that is not ours.
   const v = await d.wr(["versions", "list", "--name", worker, "--json"], { env, capture: true });
-  const versions = v.code === 0 ? jsonOf(v.out) : null;
-  if (v.code !== 0 && !/10007|does not exist|not found/i.test(v.err + v.out)) return fail(say, explain(v.err + v.out));
-  const exists = !!versions?.length;
+  if (v.code !== 0 && !/10007|does not exist/i.test(v.err + v.out)) return fail(say, explain(v.err + v.out));
+  const versions = v.code === 0 ? jsonOf(v.out) : [];
+  if (!Array.isArray(versions)) return fail(say, UNREADABLE);
+  const exists = versions.length > 0;
   if (exists && !versions.some((x) => x.annotations?.["workers/tag"] === TAG)) {
     return fail(
       say,
@@ -166,6 +178,19 @@ Pick another name: agent-desk phone --name my-desk`,
     say(`\nThis Cloudflare account already has an agent-desk phone page, so it was probably made from another computer.
 Version 1 shows one computer: carrying on moves the page to this one, and the other computer stops showing up.`);
     if (!(await d.ask("Move it to this computer? [y/N] ", false))) return { ok: false };
+  }
+
+  // wrangler would use a database of that name that is already there. Ours is only there when an earlier try got this far.
+  if (!exists && !tried(dir, worker)) {
+    const l = await d.wr(["d1", "list", "--json"], { env, capture: true });
+    const dbs = l.code === 0 ? jsonOf(l.out) : null;
+    if (!Array.isArray(dbs)) return fail(say, l.code === 0 ? UNREADABLE : explain(l.err + l.out));
+    if (dbs.some((x) => x.name === worker))
+      return fail(
+        say,
+        `A database called "${worker}" already exists in this Cloudflare account and this computer did not make it. Nothing was changed.
+Pick another name: agent-desk phone --name my-desk`,
+      );
   }
 
   prepare({ dir, name: worker, word, domain, root });
@@ -193,7 +218,7 @@ Version 1 shows one computer: carrying on moves the page to this one, and the ot
 
   say(`\nWaiting for ${address} to answer (a new address can take a minute)...`);
   const up = await waitFor(address, word, d);
-  save("cloud.json", { address, key, worker, account, at: Date.now() });
+  save("cloud.json", { address, key, worker, account, domain, at: Date.now() });
   if (!up) {
     say(`It does not answer yet. Everything is saved. Run \`agent-desk phone\` again in a minute to see the QR code.`);
     return { ok: false, address, key };

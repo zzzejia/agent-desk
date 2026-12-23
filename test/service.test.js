@@ -7,7 +7,7 @@ import { spawnSync } from "node:child_process";
 import { derive, door, lock, newKey, unlock } from "../src/crypto.js";
 import { plan } from "../src/autostart.js";
 import { DEFAULT_PREFS, demoSource, hostOk, listen, prefsOk } from "../src/server.js";
-import { copyApp, load, log, path, save } from "../src/store.js";
+import { copyApp, foreign, load, log, path, save, wipe } from "../src/store.js";
 
 const tmp = (n) => mkdtempSync(join(tmpdir(), `ad-${n}-`));
 
@@ -20,6 +20,23 @@ test("store: private folder, private key file, atomic save, small log", () => {
   assert.equal(statSync(path("cloud.json")).mode & 0o777, 0o600);
   for (let i = 0; i < 3000; i++) log("x".repeat(50));
   assert.ok(statSync(path("log.txt")).size < 110_000);
+});
+
+test("store: a folder with someone else's files is noticed, and removing leaves them", () => {
+  const dir = (process.env.AGENT_DESK_HOME = tmp("shared"));
+  mkdirSync(join(dir, "app"));
+  writeFileSync(join(dir, "app", "theirs.txt"), "keep");
+  writeFileSync(join(dir, "notes.md"), "keep");
+  save("state.json", {});
+  assert.deepEqual(foreign().sort(), ["app", "notes.md"]);
+  wipe();
+  assert.ok(statSync(join(dir, "app", "theirs.txt")).isFile() && statSync(join(dir, "notes.md")).isFile());
+  assert.throws(() => statSync(join(dir, "state.json")));
+  const own = (process.env.AGENT_DESK_HOME = join(tmp("own"), "home"));
+  save("cloud.json", {});
+  assert.deepEqual(foreign(), []);
+  wipe();
+  assert.throws(() => statSync(own));
 });
 
 test("crypto: box round trip, tamper and wrong name fail, keys are stable and different", () => {

@@ -36,7 +36,7 @@ The Worker keeps `DOOR`, the lowercase hex SHA-256 of the sign-in word (UTF-8), 
 All `/api/*` calls need `Authorization: Bearer <sign-in word>`, compared as a hash in constant time. Everything else is the page, served from the static files, so every answer can carry the same headers.
 
 - `GET /api/all` gives `{ now, boxes: { live: {at, body}, board: {at, body}, prefs: {at, body} } }`; a box nobody has written yet is left out.
-- `PUT /api/box/live|board|prefs` takes `{ at, body }` (body is base64, 1.5 MB at most). `prefs` is only taken when `at` is newer than the saved one; then the answer is `{ok:true, kept:true}`.
+- `PUT /api/box/live|board|prefs` takes `{ at, body }` (body is base64, 1.5 MB at most). `prefs` is only taken when `at` is not older than the saved one; an older one gets 409, and the sender fetches the newer settings.
 - One D1 table, `boxes(name, at, body)`, made the first time it is missing. At most three rows ever.
 
 The free plan allows 10 ms of CPU per request. A normal box is tens of KB, which is far below that; a box near the 1.5 MB limit may not fit.
@@ -47,9 +47,9 @@ The free plan allows 10 ms of CPU per request. A normal box is tens of KB, which
 
 1. `wrangler whoami --json`. Not logged in: `wrangler login` opens the browser. More than one account: it asks and remembers the answer.
 2. `wrangler versions list --name <name> --json`. A Worker of that name that does not carry the tag `agent-desk` is never touched. One that does, but was made from another computer (no `cloud.json` here), is only moved after a yes.
-3. Writes `~/.agent-desk/deploy` (the Worker, the page as `public/`, `wrangler.json` with `DOOR`). The D1 binding has no id; wrangler (4.45 or newer) makes the database by itself and writes its id into that file, which the next run keeps.
+3. Writes `~/.agent-desk/deploy` (the Worker, the page as `public/`, `wrangler.json` with `DOOR`). The D1 binding has no id; wrangler (4.45 or newer) makes the database by itself and finds it again on the next deploy. A database of that name that this computer did not make is never used.
 4. `wrangler deploy --tag agent-desk`, with `WRANGLER_OUTPUT_FILE_PATH` set so the address is read from wrangler's own result file and not from its text.
-5. Waits until `https://<address>/api/all` answers 401 (only the Worker answers like that), saves `cloud.json`, shows the QR code of `https://<address>/#k=<K>`.
+5. Waits until `https://<address>/api/all` answers 200 to the new sign-in word (after a new key, Cloudflare serves the old version for up to a minute), saves `cloud.json`, shows the QR code of `https://<address>/#k=<K>`.
 
 `agent-desk remove` runs `wrangler delete` and `wrangler d1 delete` for the same names.
 

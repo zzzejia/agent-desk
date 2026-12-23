@@ -68,12 +68,12 @@ export default {
         return reply(400, { error: "not json" });
       }
       if (!Number.isSafeInteger(box?.at) || typeof box.body !== "string" || !/^[A-Za-z0-9+/=]*$/.test(box.body)) return reply(400, { error: "bad box" });
-      // Settings are only taken when newer, so two devices never undo each other.
+      // Older settings are refused, so two devices never undo each other. The same time again is a repeat after a lost answer.
       const sql =
         "INSERT INTO boxes (name, at, body) VALUES (?1, ?2, ?3) ON CONFLICT(name) DO UPDATE SET at = excluded.at, body = excluded.body" +
-        (name === "prefs" ? " WHERE excluded.at > boxes.at" : "");
+        (name === "prefs" ? " WHERE excluded.at >= boxes.at" : "");
       const r = await query(env.DB, env.DB.prepare(sql).bind(name, box.at, box.body));
-      return reply(200, r.meta?.changes === 0 ? { ok: true, kept: true } : { ok: true });
+      return r.meta?.changes === 0 ? reply(409, { ok: false, error: "newer settings exist" }) : reply(200, { ok: true });
     } catch {
       return reply(500, { error: "database" });
     }

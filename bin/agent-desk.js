@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import * as autostart from "../src/autostart.js";
 import * as cloud from "../src/cloud.js";
 import { PORT, demoSource, listen, run } from "../src/server.js";
-import { copyApp, ensure, home, load, path } from "../src/store.js";
+import { copyApp, ensure, foreign, home, load, log, path, wipe } from "../src/store.js";
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const REPO = "github:zzzejia/agent-desk#main";
@@ -54,7 +54,8 @@ const deps = { say, ask, wr: cloud.wr, fetch: globalThis.fetch, sleep: (ms) => n
 
 const status = async () => {
   try {
-    return await (await fetch(`http://127.0.0.1:${PORT}/api/status`, { signal: AbortSignal.timeout(2000) })).json();
+    const s = await (await fetch(`http://127.0.0.1:${PORT}/api/status`, { signal: AbortSignal.timeout(2000) })).json();
+    return s.app === "agent-desk" ? s : null; // something else may be on this port
   } catch {
     return null;
   }
@@ -69,6 +70,11 @@ async function phone() {
 
 async function setup() {
   say("Setting up agent-desk...");
+  const others = foreign();
+  if (others.length) {
+    say(`${home()} holds files that agent-desk did not make (${others.slice(0, 3).join(", ")}). Nothing was changed. Point AGENT_DESK_HOME at an empty folder.`);
+    return (process.exitCode = 1);
+  }
   ensure();
   const app = path("app");
   if (ROOT !== app) {
@@ -101,13 +107,14 @@ async function setup() {
       spawn(process.platform === "darwin" ? "open" : "xdg-open", [page], { stdio: "ignore", detached: true })
         .on("error", () => {})
         .unref();
-  } else if (p) say(`\nIt did not answer yet. Check ${path("log.txt")} or run: ${launcher} status`);
+  } else if (p && (process.exitCode = 1)) say(`\nIt did not answer yet. Check ${path("log.txt")} or run: ${launcher} status`);
 
   if (load("cloud.json")) {
     say("\nUpdating your phone page too...");
-    await phone();
-  } else if (await ask("\nPut it on your phone too? [Y/n] ", true)) await phone();
-  else say(`\nLater: ${launcher} phone`);
+    if (!(await phone())) process.exitCode = 1;
+  } else if (process.stdin.isTTY && (await ask("\nPut it on your phone too? It is locked on this computer first, then sent to your own Cloudflare account. [Y/n] ", true))) {
+    if (!(await phone())) process.exitCode = 1;
+  } else say(`\nLater: ${launcher} phone`);
   const onPath = existsSync(join(bin, "agent-desk"));
   say(`\nCommands: ${onPath ? "agent-desk" : launcher} status | phone | stop | update | remove`);
 }
@@ -137,7 +144,7 @@ async function remove() {
   const p = plan();
   say("This takes away:");
   if (p && existsSync(p.file)) say(`  - the start-with-the-computer entry (${p.file})`);
-  say(`  - the folder ${home()}: the program copy, your settings, your saved totals and the phone key`);
+  say(`  - from ${home()}: the program copy, your settings, your saved totals and the phone key`);
   if (c) say(`  - on your Cloudflare account: the Worker "${c.worker}" and its database (your phone page and the data on it)`);
   say("It never touches the files of your coding agents.");
   if (!flag("yes") && !(await ask("Remove all of this? [y/N] ", false))) return say("Nothing was removed.");
@@ -148,7 +155,7 @@ async function remove() {
   try {
     if (readlinkSync(bin) === path("agent-desk")) rmSync(bin);
   } catch {}
-  rmSync(home(), { recursive: true, force: true });
+  wipe();
   say("\nRemoved.");
   if (left.length)
     say(`Not removed from Cloudflare: ${left.join(" and ")}. Delete them at https://dash.cloudflare.com (Workers & Pages, and Storage & Databases, D1).`);
@@ -170,7 +177,9 @@ async function main() {
     try {
       await run();
     } catch (e) {
-      say(e.code === "EADDRINUSE" ? `Port ${PORT} is busy. agent-desk is probably already running: agent-desk status` : `Could not start: ${e.message}`);
+      const why = e.code === "EADDRINUSE" ? `Port ${PORT} is busy. agent-desk is probably already running: agent-desk status` : `Could not start: ${e.message}`;
+      log(why);
+      say(why);
       process.exit(1);
     }
     return;

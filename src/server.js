@@ -131,6 +131,31 @@ export async function run({ port = PORT, home = homedir(), collect, pageDir, fet
     lastSend = null;
   const started = Date.now();
 
+  async function pullPrefs() {
+    lastPull = Date.now();
+    const remote = await tie.prefs();
+    remoteAt = remote?.at ?? 0;
+    if (remote && !remote.doc) {
+      // nobody can open that box any more, and the Worker refuses older settings
+      prefs = { ...prefs, at: Math.max(Date.now(), remote.at + 1) };
+      save("prefs.json", prefs);
+    } else if (remote && remote.at > prefs.at && prefsOk(remote.doc)) {
+      prefs = remote.doc;
+      save("prefs.json", prefs);
+    }
+  }
+
+  async function pushPrefs() {
+    const { at } = prefs;
+    try {
+      await tie.put("prefs", prefs);
+      remoteAt = at;
+    } catch (e) {
+      if (e.message !== "409") throw e;
+      await pullPrefs(); // the phone's are newer
+    }
+  }
+
   async function sync() {
     cloud = load("cloud.json");
     if (!cloud) return (tie = null);
@@ -149,23 +174,8 @@ export async function run({ port = PORT, home = homedir(), collect, pageDir, fet
         await tie.put("board", doc.board);
         sent = board;
       }
-      if (Date.now() - lastPull >= 30_000) {
-        lastPull = Date.now();
-        const remote = await tie.prefs();
-        remoteAt = remote?.at ?? 0;
-        if (remote && !remote.doc) {
-          // nobody can open that box any more, and the Worker only takes newer settings
-          prefs = { ...prefs, at: Math.max(Date.now(), remote.at + 1) };
-          save("prefs.json", prefs);
-        } else if (remote && remote.at > prefs.at && prefsOk(remote.doc)) {
-          prefs = remote.doc;
-          save("prefs.json", prefs);
-        }
-      }
-      if (prefs.at > remoteAt) {
-        await tie.put("prefs", prefs);
-        remoteAt = prefs.at;
-      }
+      if (Date.now() - lastPull >= 30_000) await pullPrefs();
+      if (prefs.at > remoteAt) await pushPrefs();
       if (lastSend?.ok === false) log("sending works again");
       lastSend = { at: Date.now(), ok: true };
     } catch (e) {
@@ -197,13 +207,10 @@ export async function run({ port = PORT, home = homedir(), collect, pageDir, fet
       prefs = p;
       save("prefs.json", prefs);
       lastPull = Date.now();
-      tie?.put("prefs", prefs).then(
-        () => (remoteAt = prefs.at),
-        (e) => log(`sending settings failed: ${why(e)}`),
-      );
+      if (tie) pushPrefs().catch((e) => log(`sending settings failed: ${why(e)}`));
       return { ok: true };
     },
-    status: () => ({ pid: process.pid, started, phone: cloud?.address ?? null, lastSend, tools: doc?.board?.tools ?? null }),
+    status: () => ({ app: "agent-desk", pid: process.pid, started, phone: cloud?.address ?? null, lastSend, tools: doc?.board?.tools ?? null }),
   };
   cloud = load("cloud.json");
   const server = await listen(source, { port, pageDir });
