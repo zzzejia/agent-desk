@@ -98,7 +98,7 @@ async function setup() {
   const p = plan();
   if (!p) say(`\nThis computer has no start-with-the-computer support here. Keep this running in a terminal: ${launcher} run`);
   const ok = p && autostart.install(p);
-  if (p && !ok) say(`\nCould not start it with the computer, so nothing is running now. Run it by hand: ${launcher} run`);
+  if (p && !ok && (process.exitCode = 1)) say(`\nCould not start it with the computer, so nothing is running now. Run it by hand: ${launcher} run`);
   let up = null;
   for (let i = 0; i < 40 && ok && !(up = await status()); i++) await deps.sleep(500);
   const page = `http://127.0.0.1:${PORT}`;
@@ -120,12 +120,12 @@ async function setup() {
   say(`\nCommands: ${onPath ? "agent-desk" : launcher} status | phone | stop | update | remove`);
 }
 
-async function stopIt() {
+async function stopIt(quiet) {
   const p = plan();
   if (p) autostart.stop(p);
   const s = await status();
   if (s?.pid) process.kill(s.pid, "SIGTERM");
-  say(s || p ? "Stopped until you next log in. Start it again with: agent-desk start" : "It was not running.");
+  if (!quiet) say(s || p ? "Stopped until you next log in. Start it again with: agent-desk start" : "It was not running.");
 }
 
 async function statusCmd() {
@@ -149,7 +149,7 @@ async function remove() {
   if (c) say(`  - on your Cloudflare account: the Worker "${c.worker}" and its database (your phone page and the data on it)`);
   say("It never touches the files of your coding agents.");
   if (!flag("yes") && !(await ask("Remove all of this? [y/N] ", false))) return say("Nothing was removed.");
-  await stopIt();
+  await stopIt(true);
   if (p) autostart.uninstall(p);
   const left = c ? await cloud.unphone({}, deps) : [];
   const bin = join(homedir(), ".local", "bin", "agent-desk");
