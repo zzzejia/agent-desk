@@ -185,6 +185,7 @@ function harness({ whoami = [{ loggedIn: true, accounts: [{ id: "acc1", name: "M
     ask: async (q, def) => (asked.push(q), answers.length ? answers.shift() : (def ?? "")),
     sleep: async () => {},
     fetch: async (url, o) => {
+      assert.ok(load("cloud.json")?.key); // saved before the wait, or a closed terminal loses the key
       if (!up) return { status: 530 };
       if (lag-- <= 0) live = next;
       return { status: door(o?.headers?.Authorization?.slice(7) ?? "") === live ? 200 : 401 };

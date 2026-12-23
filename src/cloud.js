@@ -217,8 +217,8 @@ Pick another name: agent-desk phone --name my-desk`,
     );
 
   say(`\nWaiting for ${address} to answer (a new address can take a minute)...`);
+  save("cloud.json", { address, key, worker, account, domain, at: Date.now() }); // before the wait: a closed terminal must not lose the key
   const up = await waitFor(address, word, d);
-  save("cloud.json", { address, key, worker, account, domain, at: Date.now() });
   if (!up) {
     say(`It does not answer yet. Everything is saved. Run \`agent-desk phone\` again in a minute to see the QR code.`);
     return { ok: false, address, key };

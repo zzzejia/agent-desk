@@ -8,7 +8,7 @@ See on your phone what your coding agents (Claude Code, Codex, Antigravity) are 
 npx github:zzzejia/agent-desk
 ```
 
-You need a Mac or Linux computer with [Node](https://nodejs.org) 22.18 or newer and git (`npx` uses git to fetch the program from GitHub). The command copies the program to `~/.agent-desk`, starts it with your computer, opens the page in your browser, and asks "Put it on your phone too?". Say yes to put the page on your own Cloudflare account: a browser window opens for the login (the free plan is enough), and at the end a QR code appears. Scan it with your phone.
+You need a Mac with [Node](https://nodejs.org) 22.18 or newer and git (`npx` uses git to fetch the program from GitHub). The command copies the program to `~/.agent-desk`, starts it with your computer, opens the page in your browser, and asks "Put it on your phone too?". Say yes to put the page on your own Cloudflare account: a browser window opens for the login (the free plan is enough), and at the end a QR code appears. Scan it with your phone (an iPhone needs iOS 16.4 or newer).
 
 To keep it on your iPhone's home screen: open the link in Safari, tap Copy link at the top, then Share, then Add to Home Screen. Open it from the home screen and tap Paste.
 
@@ -80,7 +80,7 @@ It lists what goes, then asks: the start-with-the-computer entry, `~/.agent-desk
 
 - It shows one computer. If you run the phone step on a second computer with the same Cloudflare account, it asks first and then moves the page to that computer; the first one stops showing up.
 - The phone shows what the computer last sent, so a sleeping computer shows old data.
-- Mac and Linux only. Windows is not supported.
+- Made and tested on a Mac. The Linux part is written, but nobody has tried it yet. Windows is not supported.
 - It only reads. It cannot start, stop or answer your agents.
 - Antigravity support is best effort.
 
