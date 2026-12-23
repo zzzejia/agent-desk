@@ -55,7 +55,7 @@ Also contacted: GitHub (`npx github:` and `update` fetch the program), npm (to f
 
 ## What it costs
 
-Nothing, on Cloudflare's free plan. One computer and one phone, with an agent working all day, use about 35,000 of the 100,000 Worker requests allowed a day. The sums are in [docs/how-it-works.md](docs/how-it-works.md); Cloudflare's limits can change, so check them there too.
+Nothing, on Cloudflare's free plan. One computer and one phone, with an agent working all day, use about 35,000 of the 100,000 Worker requests and 22,000 of the 100,000 database rows allowed a day. Everything on your Cloudflare account shares these limits; when a day is used up, the phone shows old data until midnight UTC. The sums are in [docs/how-it-works.md](docs/how-it-works.md); Cloudflare's limits can change, so check them there too.
 
 ## Other commands
 
