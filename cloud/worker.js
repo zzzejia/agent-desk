@@ -28,14 +28,14 @@ async function allowed(request, env) {
   return diff === 0;
 }
 
-// The table is made the first time it is missing, so a normal call is one query.
+// The table is made by the first write that misses it, so a normal call is one query and reading never writes.
 const MAKE = "CREATE TABLE IF NOT EXISTS boxes (name TEXT PRIMARY KEY, at INTEGER NOT NULL, body TEXT NOT NULL)";
-async function query(db, stmt) {
+async function query(db, stmt, write) {
   try {
     return await stmt.all();
   } catch (e) {
     if (!/no such table/i.test(String(e?.message ?? e))) throw e;
-    return (await db.batch([db.prepare(MAKE), stmt]))[1];
+    return write ? (await db.batch([db.prepare(MAKE), stmt]))[1] : { results: [] };
   }
 }
 
@@ -73,9 +73,10 @@ export default {
       const sql =
         "INSERT INTO boxes (name, at, body) VALUES (?1, ?2, ?3) ON CONFLICT(name) DO UPDATE SET at = excluded.at, body = excluded.body" +
         (name === "prefs" ? " WHERE excluded.at >= boxes.at" : "");
-      const r = await query(env.DB, env.DB.prepare(sql).bind(name, box.at, box.body));
+      const r = await query(env.DB, env.DB.prepare(sql).bind(name, box.at, box.body), true);
       return r.meta?.changes === 0 ? reply(409, { ok: false, error: "newer settings exist" }) : reply(200, { ok: true });
-    } catch {
+    } catch (e) {
+      if (/daily row/i.test(String(e?.message ?? e))) return reply(429, { error: "daily limit" }); // the free plan's day is used up
       return reply(500, { error: "database" });
     }
   },

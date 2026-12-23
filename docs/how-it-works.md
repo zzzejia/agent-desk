@@ -37,7 +37,7 @@ All `/api/*` calls need `Authorization: Bearer <sign-in word>`, compared as a ha
 
 - `GET /api/all` gives `{ now, boxes: { live: {at, body}, board: {at, body}, prefs: {at, body} } }`; a box nobody has written yet is left out.
 - `PUT /api/box/live|board|prefs` takes `{ at, body }` (body is base64, 1.5 MB at most). `prefs` is only taken when `at` is not older than the saved one; an older one gets 409, and the sender fetches the newer settings.
-- One D1 table, `boxes(name, at, body)`, made the first time it is missing. At most three rows ever.
+- One D1 table, `boxes(name, at, body)`, made by the first write. When the free plan's day is used up (all apps of the account share it), the answer is 429 until midnight UTC. At most three rows ever.
 
 The free plan allows 10 ms of CPU per request. A normal box is tens of KB, which is far below that; a box near the 1.5 MB limit may not fit.
 

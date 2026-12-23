@@ -34,5 +34,6 @@ export const why = (e) =>
   ({
     401: "the phone link no longer fits this computer (it was made with a new key)",
     413: "the data is too big for the Worker",
+    429: "today's free database use of your Cloudflare account is used up (all its apps share it); it starts again at midnight UTC",
     500: "the Worker could not use its database",
   })[e.message] || (/^\d+$/.test(e.message) ? `the Worker answered ${e.message}` : "no network, or the Worker is not answering");

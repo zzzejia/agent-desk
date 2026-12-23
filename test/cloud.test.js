@@ -7,7 +7,7 @@ import { join } from "node:path";
 import worker from "../cloud/worker.js";
 import { derive, door, lock, newKey, unlock } from "../src/crypto.js";
 import * as page from "../page/lock.js";
-import { link } from "../src/send.js";
+import { link, why } from "../src/send.js";
 import { phone, explain } from "../src/cloud.js";
 import { run } from "../src/server.js";
 import { load } from "../src/store.js";
@@ -54,6 +54,23 @@ test("worker: boxes go in and come out, prefs only when newer", async () => {
   assert.equal(all.boxes.live.body, "b2xk");
   assert.deepEqual(all.boxes.prefs, { at: 10, body: "bmV3" });
   assert.ok(Math.abs(all.now - Date.now()) < 5000);
+});
+
+test("worker: reading a new database writes nothing, and a used-up day says so", async () => {
+  const e = env(),
+    ran = [];
+  const full = "D1_ERROR: Your account has exceeded D1's free tier daily row write limit.";
+  const { DB } = e;
+  e.DB = {
+    prepare: (sql) => (ran.push(sql), DB.prepare(sql)),
+    batch: async () => {
+      throw new Error(full);
+    },
+  };
+  assert.deepEqual((await (await call(e, "/api/all")).json()).boxes, {});
+  assert.ok(ran.every((sql) => /^select/i.test(sql)));
+  assert.equal((await put(e, "live", 1)).status, 429);
+  await assert.rejects(link({ address: "x.test", key }, (u, i) => worker.fetch(new Request(u, i), e)).put("live", { at: 1 }), (x) => /midnight UTC/.test(why(x)));
 });
 
 test("worker: refuses bad boxes, big boxes, wrong names and methods", async () => {
