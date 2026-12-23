@@ -1,0 +1,414 @@
+// The page, in headless Chrome, with made-up data and a tiny server of its own: node test/page.mjs
+// Pictures go to .evidence/. Needs Playwright (installed, or PLAYWRIGHT_FROM=/path/to/its/package.json) and Chrome; nothing real is read or sent.
+import { createRequire } from "node:module";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { createServer } from "node:http";
+import { mkdirSync, readFileSync } from "node:fs";
+import { extname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { demo } from "../src/demo.js";
+import { b64url, keys, lock, unlock } from "../page/lock.js";
+
+const ROOT = fileURLToPath(new URL("..", import.meta.url));
+const SHOTS = join(ROOT, ".evidence");
+mkdirSync(SHOTS, { recursive: true });
+const { chromium } = createRequire(process.env.PLAYWRIGHT_FROM || import.meta.url)("playwright");
+
+// ---- a tiny server: the page, and /api/all in the two shapes (plain from the computer, locked from the Worker)
+const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css", ".webmanifest": "application/manifest+json", ".png": "image/png", ".woff2": "font/woff2" };
+const CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+const sha = (s) => createHash("sha256").update(s).digest("hex");
+async function serve({ kind = "full", mutate = (d) => d, K = null } = {}) {
+  const st = { kind, prefs: null, puts: [], fail: false, conflict: false, K, ks: K && (await keys(K)), asked: 0 };
+  const answer = async () => {
+    const d = mutate(demo(Date.now(), st.kind));
+    d.prefs = st.prefs ?? d.prefs;
+    if (!st.K) return d;
+    const at = (x) => (x && Number.isFinite(x.at) ? x.at : 0);
+    return { now: d.now, boxes: Object.fromEntries(await Promise.all(["live", "board", "prefs"].map(async (n) => [n, { at: at(d[n]), body: await lock(st.ks, n, d[n]) }]))) };
+  };
+  const server = createServer(async (req, res) => {
+    const url = new URL(req.url, "http://x");
+    const send = (code, body, type = "application/json") => (res.writeHead(code, { "Content-Type": type, "Cache-Control": "no-store", "Content-Security-Policy": CSP, "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer" }), res.end(typeof body === "string" || Buffer.isBuffer(body) ? body : JSON.stringify(body)));
+    const body = async () => JSON.parse(Buffer.concat(await Array.fromAsync(req)).toString() || "null");
+    if (url.pathname.startsWith("/api/")) {
+      if (st.K) {
+        const word = (req.headers.authorization || "").replace(/^Bearer /, "");
+        if (!word || !timingSafeEqual(Buffer.from(sha(word)), Buffer.from(sha(st.ks.door)))) return send(401, { error: "no" });
+      }
+      if (req.method === "GET" && url.pathname === "/api/all") return st.starting ? send(503, { error: "starting" }) : (st.asked++, send(200, await answer()));
+      if (req.headers["x-desk"] !== "1") return send(403, { error: "header" });
+      if (st.fail) return send(500, { error: "broken" });
+      if (st.conflict) return send(409, { ok: false, error: "newer settings exist", prefs: { ...st.prefs, v: 1, at: Date.now() + 1e6, open: "days", dollars: true, pins: [], projects: {}, chats: {} } });
+      if (req.method === "PUT" && url.pathname === "/api/prefs") return (st.prefs = await body()), st.puts.push(st.prefs), send(200, { ok: true });
+      if (req.method === "PUT" && url.pathname === "/api/box/prefs") {
+        const { at, body: text } = await body();
+        st.prefs = await unlock(st.ks, "prefs", text); // the Worker would keep text; the test opens it to see what the phone sent
+        st.puts.push({ ...st.prefs, boxAt: at, locked: text });
+        return send(200, { ok: true });
+      }
+      return send(404, { error: "none" });
+    }
+    try {
+      const file = join(ROOT, "page", url.pathname === "/" ? "index.html" : decodeURIComponent(url.pathname));
+      if (!file.startsWith(join(ROOT, "page"))) throw 0;
+      send(200, readFileSync(file), TYPES[extname(file)] || "application/octet-stream");
+    } catch {
+      send(404, "not found", "text/plain");
+    }
+  });
+  await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
+  return Object.assign(st, { origin: `http://127.0.0.1:${server.address().port}`, close: () => server.close() });
+}
+
+// ---- what is measured in the page
+const AUDIT = () => {
+  const bad = { overflowX: document.documentElement.scrollWidth > innerWidth, small: [], target: [], contrast: [] };
+  const lin = (c) => ((c /= 255) <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+  const lum = ([r, g, b]) => 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+  const rgba = (s) => (s.match(/[\d.]+/g) || [0, 0, 0, 0]).map(Number);
+  const mix = (top, under) => { const a = top[3] ?? 1; return [0, 1, 2].map((i) => top[i] * a + under[i] * (1 - a)).concat(1); };
+  const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let n; (n = walk.nextNode()); ) {
+    if (!n.nodeValue.trim()) continue;
+    const el = n.parentElement;
+    if (el.closest("script,style,noscript") || !el.checkVisibility()) continue;
+    const cs = getComputedStyle(el),
+      fs = parseFloat(cs.fontSize),
+      what = `${el.tagName.toLowerCase()}.${el.className && el.className.baseVal === undefined ? el.className : ""} "${n.nodeValue.trim().slice(0, 24)}"`;
+    if (fs < 12.99) bad.small.push(`${what} ${fs}px`);
+    // contrast: the text colour over what is behind it, with the opacity of every ancestor
+    let op = 1, bg = [128, 128, 128, 1];
+    const chain = [];
+    for (let e = el; e; e = e.parentElement) chain.push(e);
+    for (const e of chain) op *= parseFloat(getComputedStyle(e).opacity);
+    for (const e of chain) { const c = rgba(getComputedStyle(e).backgroundColor); if (c[3] === undefined || c[3] > 0) { bg = chain.slice(chain.indexOf(e)).reverse().reduce((under, x) => { const c2 = rgba(getComputedStyle(x).backgroundColor); return c2[3] === 0 ? under : mix(c2, under); }, [0, 0, 0, 1]); break; } }
+    const fg = mix(rgba(el instanceof SVGElement ? cs.fill : cs.color), bg), eff = mix([...fg.slice(0, 3), op], bg);
+    const [a, b] = [lum(eff), lum(bg)].sort((x, y) => y - x), ratio = (a + 0.05) / (b + 0.05);
+    const big = fs >= 24 || (fs >= 18.66 && parseInt(cs.fontWeight) >= 700);
+    if (ratio < (big ? 3 : 4.5) - 0.02) bad.contrast.push(`${what} ${ratio.toFixed(2)}`);
+  }
+  for (const el of document.querySelectorAll("button, a[href], summary, input, select, textarea")) {
+    if (!el.checkVisibility()) continue;
+    const r = el.getBoundingClientRect();
+    if (r.width < 43.5 || r.height < 43.5) bad.target.push(`${el.tagName.toLowerCase()} "${(el.innerText || el.getAttribute("aria-label") || "").trim().slice(0, 24)}" ${Math.round(r.width)}x${Math.round(r.height)}`);
+  }
+  return bad;
+};
+
+// ---- bookkeeping
+const results = [];
+let failures = 0;
+const check = (name, ok, detail = "") => {
+  results.push([ok, name, detail]);
+  if (!ok) failures++;
+  console.log(`${ok ? "ok  " : "FAIL"} ${name}${!ok && detail ? "  " + detail : ""}`);
+};
+const browser = await chromium.launch({ channel: "chrome", headless: true });
+const SIZES = { phone: [390, 844], narrow: [320, 640], wide: [1200, 900] };
+async function open(srv, { size = "phone", scheme = "dark", path = "/", sw = false, quiet = /^$/, ctxOpts = {} } = {}) {
+  const [width, height] = SIZES[size];
+  const ctx = await browser.newContext({ viewport: { width, height }, colorScheme: scheme, deviceScaleFactor: size === "wide" ? 1 : 2, isMobile: size !== "wide", hasTouch: size !== "wide", serviceWorkers: sw ? "allow" : "block", ...ctxOpts });
+  const page = await ctx.newPage();
+  page.errors = [];
+  const note = (t) => !quiet.test(t) && page.errors.push(t);
+  page.on("pageerror", (e) => note("pageerror: " + e.message));
+  page.on("console", (m) => m.type() === "error" && note("console: " + m.text()));
+  await page.goto(srv.origin + path);
+  await page.waitForSelector(".top, .first:not(:has(.wait))", { timeout: 8000 });
+  page.ctx = ctx;
+  return page;
+}
+const shot = (page, name) => page.screenshot({ path: join(SHOTS, name + ".png"), fullPage: false });
+const settle = (page, ms = 1700) => page.waitForTimeout(ms); // the tree grows for 1.5 s
+async function audit(page, label) {
+  await page.waitForFunction(() => !document.querySelector("main.grow")); // the tree grows for 1.5 s, and its words are not there yet
+  const bad = await page.evaluate(AUDIT);
+  check(`${label}: no sideways scroll`, !bad.overflowX);
+  check(`${label}: no text under 13 px`, !bad.small.length, bad.small.slice(0, 4).join("; "));
+  check(`${label}: no target under 44 px`, !bad.target.length, bad.target.slice(0, 4).join("; "));
+  check(`${label}: contrast AA`, !bad.contrast.length, bad.contrast.slice(0, 4).join("; "));
+  check(`${label}: no console errors`, !page.errors.length, page.errors.slice(0, 2).join("; "));
+}
+const text = (page) => page.evaluate(() => document.body.innerText);
+
+// ---- 1. every size and both colour schemes: Now, Days, a sheet
+for (const scheme of ["dark", "light"]) {
+  for (const size of ["phone", "narrow", "wide"]) {
+    const srv = await serve();
+    const page = await open(srv, { size, scheme });
+    const tag = `${size} ${scheme}`;
+    await settle(page);
+    await shot(page, `now-${size}-${scheme}`);
+    await audit(page, `${tag} Now`);
+    await page.click('[data-view="days"]');
+    await settle(page, 300);
+    await shot(page, `days-${size}-${scheme}`);
+    await audit(page, `${tag} Days`);
+    await page.click('[data-view="now"]');
+    await page.click('[data-sheet="settings"]');
+    await settle(page, 400);
+    await shot(page, `settings-${size}-${scheme}`);
+    await audit(page, `${tag} settings`);
+    await page.keyboard.press("Escape");
+    await page.click('.proj > .phead[data-sheet="project"]');
+    await settle(page, 400);
+    await shot(page, `project-${size}-${scheme}`);
+    await audit(page, `${tag} project sheet`);
+    await page.ctx.close();
+    srv.close();
+  }
+}
+
+// ---- 2. every demo kind draws
+const SAYS = { full: "at work", empty: "Nothing has run in the last 8 days", notools: "No coding agent found", one: "Sew the tail of the big kite", crowd: "at work", quiet: "Nobody at work", long: "for the very long afternoon" };
+for (const kind of Object.keys(SAYS)) {
+  for (const size of ["phone", "narrow", "wide"]) {
+    const srv = await serve({ kind });
+    const page = await open(srv, { size });
+    await settle(page);
+    check(`kind ${kind} ${size}: says "${SAYS[kind]}"`, (await text(page)).includes(SAYS[kind]));
+    if (size === "phone") await shot(page, `kind-${kind}-now`);
+    await audit(page, `kind ${kind} ${size} Now`);
+    await page.click('[data-view="days"]');
+    if (size === "phone") await shot(page, `kind-${kind}-days`);
+    await audit(page, `kind ${kind} ${size} Days`);
+    await page.ctx.close();
+    srv.close();
+  }
+}
+
+// ---- 3. a person shapes the page: pin, big, rename, hide, show, move, "opens on", and see it kept after a reload
+{
+  const srv = await serve();
+  const page = await open(srv);
+  await settle(page);
+  const pinned = () => page.locator(".pins .card").evaluateAll((l) => l.map((c) => ({ big: c.classList.contains("big"), t: c.querySelector(".cname, .phead b, .lbody b").textContent })));
+  const names = async () => (await pinned()).map((c) => c.t);
+  check("starts with the demo's pins", (await names()).join("|").includes("Kite lab") && (await names()).join("|").includes("Corner shop"), (await names()).join("|"));
+  check("a project pinned big is not in the tree twice", (await page.locator('.trees > .proj[data-p="kites"]').count()) === 0);
+
+  // pin a project (One-offs), make it big
+  await page.click('.trees .proj[data-p="one-offs"] > .phead');
+  await page.click('.sheet [data-do="pin"]');
+  check("pin a project: it shows at once", (await names()).some((t) => t.startsWith("One-offs")));
+  check("pin a project: the sheet now offers Unpin", (await page.locator('.sheet [data-do="unpin"]').count()) === 1);
+  await page.click('.sheet [data-do="size"]');
+  check("make big: the card takes both columns", (await pinned()).find((c) => c.t.startsWith("One-offs"))?.big === true);
+  await shot(page, "flow-project-big");
+  // rename
+  await page.click('.sheet [data-do="renaming"]');
+  await page.fill("#rn", "Beacon \"north\" <b>");
+  await page.press("#rn", "Enter");
+  await page.waitForFunction(() => [...document.querySelectorAll(".pins .card")].some((c) => c.innerText.startsWith("Beacon")));
+  check("rename: the new name shows, as text", (await names()).some((t) => t === 'Beacon "north" <b>') && (await page.locator("main b:text-is('north')").count()) === 0);
+  // move it up and down
+  await page.click('.sheet [data-do="up"]');
+  const order = (await names()).map((t) => t.split(" ")[0]);
+  check("move up: it stands one place earlier", order.indexOf("Beacon") === order.indexOf("Garden") - 1 && order.indexOf("Beacon") === 3, order.join(","));
+  await page.keyboard.press("Escape");
+  // pin a chat from its opened row, make it big
+  await page.click('summary[data-f="n:ag1"]');
+  await page.click('.ninfo [data-do="pin"][data-id="ag1"]');
+  check("pin a chat from its opened row", (await names()).some((t) => t.startsWith("Sort the seed packets")));
+  await page.click('.pins .card:has-text("Sort the seed packets") button');
+  await page.click('.sheet [data-do="size"]');
+  check("make a chat big: it holds a ring or a plain mark and its numbers", (await page.locator('.pins .card.big:has-text("Sort the seed packets") .lrow').count()) === 1);
+  await page.keyboard.press("Escape");
+  // hide, then show again from settings
+  await page.click('.pins .card:has-text("Garden shed") button');
+  await page.click('.sheet [data-do="hide"]');
+  check("hide: gone from Pinned and from the tree", !(await names()).some((t) => t.startsWith("Garden shed")) && (await page.locator('.proj[data-p="shed"]').count()) === 0);
+  await page.click('[data-sheet="settings"]');
+  check("hidden projects are listed in settings", (await page.locator('.sheet .plain:near(h4:text-is("Hidden projects")) li:has-text("Garden shed")').count()) === 1);
+  await page.click('.sheet [data-do="show"]');
+  await page.keyboard.press("Escape");
+  check("show again: it is back in Pinned", (await names()).some((t) => t.startsWith("Garden shed")));
+  // move a chat to another project
+  await page.click('summary[data-f="n:shed1"]');
+  await page.click('.ninfo [data-do="moving"][data-id="shed1"]');
+  await page.click('.pick [data-do="to"][data-id="shed1"][data-p="shop"]');
+  await page.waitForFunction(() => document.querySelector('.proj[data-p="shop"] [data-f="n:shed1"]') || document.querySelector('.card [data-f="n:shed1"]'));
+  check("move a chat: it stands under its new project", (await page.locator('.proj[data-p="shop"] summary[data-f="n:shed1"], .proj[data-p="shop"] details[data-k="n:shed1"]').count()) >= 1);
+  // dollars off, opens on days
+  await page.click('[data-sheet="settings"]');
+  await page.click('.sheet [data-do="dollars"][data-v="false"]');
+  check("dollars off: no ≈ sign on the page", !(await text(page)).includes("≈"));
+  await page.click('.sheet [data-do="dollars"][data-v="true"]');
+  await page.click('.sheet [data-do="open"][data-v="days"]');
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(300);
+  const before = srv.puts.at(-1);
+  check("everything was sent to the computer", before && before.pins.length >= 5 && before.open === "days" && before.projects["one-offs"]?.name?.startsWith("Beacon") && before.chats.shed1?.p === "shop", JSON.stringify(before).slice(0, 200));
+  await page.reload();
+  await page.waitForSelector(".top");
+  check("opens on: Days after a reload", (await page.getAttribute('[data-view="days"]', "aria-pressed")) === "true");
+  await page.click('[data-view="now"]');
+  await settle(page, 300);
+  check("kept after a reload: the pins, the name, the move", (await names()).some((t) => t.startsWith("Beacon")) && (await names()).some((t) => t.startsWith("Sort the seed")) && (await page.locator('.proj[data-p="shop"] details[data-k="n:shed1"]').count()) === 1);
+  await shot(page, "flow-kept-after-reload");
+  await audit(page, "after the changes");
+
+  // a failed save says so, keeps the change on screen, and can be tried again
+  srv.fail = true;
+  await page.click('.pins .card:has-text("Corner shop") button');
+  await page.click('.sheet [data-do="size"]');
+  await page.keyboard.press("Escape");
+  await page.waitForSelector(".banner");
+  const said = await page.innerText(".banner");
+  check("a failed save says so, in plain words", /Not saved/.test(said) && /Try again/.test(said), said);
+  check("a failed save: the change still shows", (await pinned()).find((c) => c.t.startsWith("Corner shop"))?.big === true);
+  await shot(page, "flow-save-failed");
+  await page.waitForTimeout(5600); // the next answer must not undo it
+  check("a failed save: the next answer does not undo the change", (await pinned()).find((c) => c.t.startsWith("Corner shop"))?.big === true);
+  srv.fail = false;
+  await page.click('.banner [data-do="retry"]');
+  await page.waitForFunction(() => !document.querySelector(".banner"));
+  check("try again: saved, the notice goes", srv.puts.at(-1).pins.find((p) => p.id === "shop")?.size === "big");
+  // settings changed on another device
+  srv.conflict = true;
+  await page.click('.pins .card:has-text("Corner shop") button');
+  await page.click('.sheet [data-do="size"]');
+  await page.keyboard.press("Escape");
+  await page.waitForSelector(".banner");
+  check("a conflict says so", /another device/.test(await page.innerText(".banner")));
+  await page.ctx.close();
+  srv.close();
+}
+
+// ---- 4. hostile words stay words
+{
+  const bad = ['<img src=x onerror="window.__pwned=1">', '"><script>window.__pwned=2</script>', "A".repeat(400), "שלום עולם مرحبا بالعالم", "Fix the 🦄🔥 emoji ‮reversed", "Tom & Jerry's <b>bold</b> &amp; 'quotes'"];
+  const mutate = (d) => {
+    d.board.projects[0].name = bad[0];
+    d.live.chats[0].t = bad[1];
+    d.live.chats[1].t = bad[2];
+    d.live.chats[2].t = bad[3];
+    d.live.chats[3].t = bad[4];
+    d.board.events[0].t = bad[5];
+    d.board.events[1].t = bad[1];
+    d.board.events[1].line = bad[0];
+    d.board.asks[0].q = bad[0] + bad[5];
+    d.prefs.pins[0].name = bad[0];
+    return d;
+  };
+  for (const size of ["phone", "narrow"]) {
+    const srv = await serve({ mutate });
+    const page = await open(srv, { size });
+    await settle(page);
+    const t1 = await text(page);
+    check(`hostile ${size}: nothing was made into markup`, await page.evaluate(() => !window.__pwned && !document.querySelector("main img, main script, dialog img, main [onerror]")));
+    check(`hostile ${size}: the words are there as text`, t1.includes("onerror=") && t1.includes("<script>") && t1.includes("שלום") && t1.includes("🦄"));
+    await audit(page, `hostile ${size} Now`);
+    await page.click('[data-view="days"]');
+    await settle(page, 300);
+    check(`hostile ${size}: a title with & and tags reads as typed`, (await text(page)).includes("Tom & Jerry's <b>bold</b> &amp; 'quotes'"));
+    await audit(page, `hostile ${size} Days`);
+    await page.click('.chips button[data-chip="kites"]');
+    await page.click('[data-view="now"]');
+    await page.click('.pins .card:has-text("onerror") button').catch(() => {});
+    await settle(page, 400);
+    await shot(page, `hostile-${size}`);
+    await audit(page, `hostile ${size} sheet`);
+    check(`hostile ${size}: still nothing run`, await page.evaluate(() => !window.__pwned));
+    await page.ctx.close();
+    srv.close();
+  }
+}
+
+// ---- 5. the locked page: the key from the address, a wrong key, no key, a pasted link, the cookie, the saved copy
+{
+  const K = randomBytes(32);
+  const link = `#k=${b64url(K)}`;
+  const srv = await serve({ K });
+  const page = await open(srv, { path: "/" + link });
+  await settle(page, 600);
+  check("locked: unlocks with the right key", (await text(page)).includes("at work") && (await text(page)).includes("Kite lab"));
+  check("locked: the key is gone from the address bar", await page.evaluate(() => location.hash === "" && !location.href.includes("k=")));
+  check("locked: the key stays on the phone for next time", await page.evaluate(() => !!localStorage.getItem("desk.k")));
+  check("locked: the cookie for a home-screen app is set for a browser tab", (await page.ctx.cookies()).some((c) => c.name === "k"));
+  await audit(page, "locked Now");
+  await shot(page, "locked-now");
+  await page.click('[data-sheet="settings"]');
+  check("locked: settings says how to use the home screen", /Add to Home Screen/.test(await page.innerText("#sheet")));
+  await page.keyboard.press("Escape");
+  // a change is locked again for the Worker
+  await page.click('.trees .proj[data-p="one-offs"] > .phead');
+  await page.click('.sheet [data-do="pin"]');
+  await page.waitForTimeout(400);
+  const put = srv.puts.at(-1);
+  check("locked: a change goes to the Worker as a locked box the key opens", put && put.pins.some((p) => p.id === "one-offs") && typeof put.locked === "string" && !put.locked.includes("one-offs"), JSON.stringify(put).slice(0, 120));
+  await page.keyboard.press("Escape");
+  // the saved copy: the server goes away, the page still opens with the last answer
+  await page.route("**/api/all", (r) => r.abort());
+  await page.reload();
+  await page.waitForSelector(".top");
+  await page.waitForSelector(".banner");
+  check("locked: the saved copy shows at once, and says it is a copy", (await text(page)).includes("Kite lab") && /copy from/.test(await page.innerText(".banner")), await page.innerText(".banner"));
+  await shot(page, "locked-copy");
+  await page.ctx.close();
+
+  // a key that does not belong to this computer
+  const wrong = await open(srv, { path: `/#k=${b64url(randomBytes(32))}`, quiet: /status of 401/ });
+  const w = await text(wrong);
+  check("wrong key: says so plainly and shows no data", /does not open your data/.test(w) && !w.includes("Kite lab") && /agent-desk phone/.test(w), w.slice(0, 160));
+  await shot(wrong, "locked-wrong-key");
+  await audit(wrong, "wrong key");
+  // paste the right link into it
+  await wrong.fill("#link", "https://phone.example.com/" + link);
+  await wrong.press("#link", "Enter");
+  await wrong.waitForSelector(".top");
+  check("a pasted link pairs the phone", (await text(wrong)).includes("Kite lab"));
+  await wrong.ctx.close();
+  // no key at all
+  const none = await open(srv, { quiet: /status of 401/ });
+  check("no key: says the phone is not paired, and what to do", /not paired yet/.test(await text(none)) && /agent-desk phone/.test(await text(none)));
+  await shot(none, "locked-not-paired");
+  await audit(none, "not paired");
+  await none.fill("#link", "not a link");
+  await none.press("#link", "Enter");
+  check("a bad paste is refused in plain words", /does not look like a link/.test(await text(none)));
+  await none.ctx.close();
+  // the cookie of the browser tab, for the home-screen app
+  const home = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: "block" });
+  await home.addCookies([{ name: "k", value: b64url(K), url: srv.origin }]);
+  const hp = await home.newPage();
+  await hp.goto(srv.origin + "/");
+  await hp.waitForSelector(".top");
+  check("the home-screen app takes the key from the cookie and deletes it", (await text(hp)).includes("Kite lab") && !(await home.cookies()).some((c) => c.name === "k"));
+  await home.close();
+  srv.close();
+}
+
+// ---- 6. the page's files are kept by a service worker, and still draw
+{
+  const srv = await serve();
+  const page = await open(srv, { sw: true });
+  await page.waitForFunction(() => navigator.serviceWorker.getRegistration().then((r) => !!r?.active));
+  check("the service worker is active", true);
+  await page.reload();
+  await page.waitForSelector(".top");
+  check("a repeat visit through the service worker draws", (await text(page)).includes("Kite lab"));
+  await audit(page, "service worker");
+  await page.ctx.close();
+  srv.close();
+}
+
+// ---- 7. the program is up but has not finished its first read: the page says so, then fills in by itself
+{
+  const srv = await serve();
+  srv.starting = true;
+  const page = await open(srv, { quiet: /503/ });
+  const t = await text(page);
+  check("starting: says it is reading, not that it cannot be reached", /Reading your agents/.test(t) && !/can’t be reached/.test(t), t.slice(0, 120));
+  await shot(page, "starting");
+  srv.starting = false;
+  await page.waitForSelector(".top", { timeout: 6000 }).catch(() => {});
+  check("starting: fills in by itself when the first read is done", (await text(page)).includes("Kite lab"));
+  await page.ctx.close();
+  srv.close();
+}
+
+await browser.close();
+console.log(`\n${results.length - failures} of ${results.length} checks passed; pictures in ${SHOTS}`);
+process.exit(failures ? 1 : 0);

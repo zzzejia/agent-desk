@@ -1,0 +1,32 @@
+// Talks to the person's own Worker. Everything that leaves is a locked box.
+import { derive, lock, unlock } from "./crypto.js";
+
+export function link({ address, key }, f = globalThis.fetch) {
+  const { lockKey, word } = derive(key);
+  const base = /^https?:\/\//.test(address) ? address : `https://${address}`;
+  const call = async (path, init) => {
+    const r = await f(base + path, {
+      ...init,
+      headers: { Authorization: `Bearer ${word}`, "Content-Type": "application/json" },
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!r.ok) throw new Error(String(r.status));
+    return r.json();
+  };
+  return {
+    put: (name, doc) => call(`/api/box/${name}`, { method: "PUT", body: JSON.stringify({ at: doc.at, body: lock(lockKey, name, doc) }) }),
+    // The settings as the phone last left them, or null when it never wrote any.
+    async prefs() {
+      const { boxes } = await call("/api/all");
+      return boxes.prefs ? { at: boxes.prefs.at, doc: unlock(lockKey, "prefs", boxes.prefs.body) } : null;
+    },
+  };
+}
+
+// Words for the number a failed send ends with.
+export const why = (e) =>
+  ({
+    401: "the phone link no longer fits this computer (it was made with a new key)",
+    413: "the data is too big for the Worker",
+    500: "the Worker could not use its database",
+  })[e.message] || (/^\d+$/.test(e.message) ? `the Worker answered ${e.message}` : "no network, or the Worker is not answering");

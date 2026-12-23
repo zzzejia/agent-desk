@@ -1,0 +1,9 @@
+{
+  "name": "agent-desk",
+  "main": "worker.js",
+  "compatibility_date": "2025-09-01",
+  "workers_dev": true,
+  "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": true },
+  "d1_databases": [{ "binding": "DB", "database_name": "agent-desk" }],
+  "vars": { "DOOR": "" }
+}

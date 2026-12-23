@@ -1,0 +1,27 @@
+{
+  "name": "agent-desk",
+  "version": "0.1.0",
+  "description": "See on your phone what your coding agents are doing, who started whom, and the tokens they use. Self-hosted.",
+  "type": "module",
+  "license": "MIT",
+  "bin": {
+    "agent-desk": "bin/agent-desk.js"
+  },
+  "files": [
+    "bin",
+    "src",
+    "cloud",
+    "page"
+  ],
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "test": "node --test \"test/*.test.js\"",
+    "test:browser": "node test/page.mjs && node test/whole.mjs"
+  },
+  "dependencies": {
+    "qrcode-terminal": "0.12.0"
+  },
+  "repository": "github:zzzejia/agent-desk"
+}
