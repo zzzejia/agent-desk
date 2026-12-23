@@ -18,7 +18,7 @@ export function wr(args, { cwd, env = {}, capture = false } = {}) {
   return new Promise((done) => {
     const c = spawn("npx", ["--yes", WRANGLER, ...args], {
       cwd,
-      env: { ...process.env, WRANGLER_SEND_METRICS: "false", ...env },
+      env: { ...process.env, WRANGLER_SEND_METRICS: "false", WRANGLER_HIDE_BANNER: "true", ...env },
       stdio: capture ? ["ignore", "pipe", "pipe"] : ["inherit", "inherit", "pipe"],
     });
     let out = "",
@@ -77,11 +77,12 @@ const jsonOf = (s) => {
   }
 };
 
-async function waitFor(address, d, tries = 40) {
+// Ready means it takes this key: after an update the old version still answers for a minute or so.
+async function waitFor(address, word, d, tries = 60) {
   for (let i = 0; i < tries; i++) {
     try {
-      const r = await d.fetch(`https://${address}/api/all`, { signal: AbortSignal.timeout(8000) });
-      if (r.status === 401) return true; // only our Worker answers like this
+      const r = await d.fetch(`https://${address}/api/all`, { headers: { Authorization: `Bearer ${word}` }, signal: AbortSignal.timeout(8000) });
+      if (r.status === 200) return true;
     } catch {}
     await d.sleep(3000);
   }
@@ -191,7 +192,7 @@ Version 1 shows one computer: carrying on moves the page to this one, and the ot
     );
 
   say(`\nWaiting for ${address} to answer (a new address can take a minute)...`);
-  const up = await waitFor(address, d);
+  const up = await waitFor(address, word, d);
   save("cloud.json", { address, key, worker, account, at: Date.now() });
   if (!up) {
     say(`It does not answer yet. Everything is saved. Run \`agent-desk phone\` again in a minute to see the QR code.`);

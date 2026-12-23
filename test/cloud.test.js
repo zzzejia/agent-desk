@@ -136,6 +136,29 @@ test("run: sends live every time, board when it changed, and takes newer setting
   stop();
 });
 
+test("run: after --new-key, settings locked with the old key are replaced, not a dead end", async () => {
+  process.env.AGENT_DESK_HOME = mkdtempSync(join(tmpdir(), "ad-rekey-"));
+  const { save } = await import("../src/store.js");
+  const old = newKey(),
+    e = env();
+  const fetch = (url, init) => worker.fetch(new Request(url, init), e);
+  await put(e, "prefs", 500, lock(derive(old).lockKey, "prefs", { v: 1, at: 500 }));
+  save("cloud.json", { address: "x.test", key, worker: "agent-desk" });
+  save("prefs.json", { v: 1, at: 400, open: "days", dollars: false, pins: [], projects: {}, chats: {} });
+  const collect = async () => ({ live: { v: 1, at: 1, chats: [] }, board: { v: 1, at: 1, projects: [] } });
+  const { server, stop } = await run({ port: 0, collect, fetch, home: tmpdir() });
+  try {
+    await new Promise((r) => setTimeout(r, 300));
+    const now = await link({ address: "x.test", key }, fetch).prefs();
+    assert.equal(now.doc?.open, "days"); // the computer's settings, open to the new key
+    assert.ok(now.at > 500);
+    const s = await (await globalThis.fetch(`http://127.0.0.1:${server.address().port}/api/status`)).json();
+    assert.equal(s.lastSend.ok, true);
+  } finally {
+    stop();
+  }
+});
+
 // wrangler stand-in
 const root = () => {
   const r = mkdtempSync(join(tmpdir(), "ad-root-"));
@@ -148,12 +171,19 @@ function harness({ whoami = [{ loggedIn: true, accounts: [{ id: "acc1", name: "M
   const calls = [],
     said = [],
     asked = [];
+  let live = null, // the lock the answering version has; a new one takes over after a few tries, as on Cloudflare
+    next = null,
+    lag = 0;
   const who = [...whoami];
   const d = {
     say: (s) => said.push(s),
     ask: async (q, def) => (asked.push(q), answers.length ? answers.shift() : (def ?? "")),
     sleep: async () => {},
-    fetch: async () => ({ status: up ? 401 : 530 }),
+    fetch: async (url, o) => {
+      if (!up) return { status: 530 };
+      if (lag-- <= 0) live = next;
+      return { status: door(o?.headers?.Authorization?.slice(7) ?? "") === live ? 200 : 401 };
+    },
     async wr(args, o = {}) {
       calls.push({ args, env: o.env, cwd: o.cwd });
       if (args[0] === "whoami") {
@@ -176,6 +206,8 @@ function harness({ whoami = [{ loggedIn: true, accounts: [{ id: "acc1", name: "M
         );
         const f = join(o.cwd, "wrangler.json");
         const c = JSON.parse(readFileSync(f));
+        next = c.vars.DOOR;
+        lag = 3;
         c.d1_databases[0].database_id = "db-123";
         writeFileSync(f, JSON.stringify(c)); // what wrangler does
         return { code: 0, out: "", err: "" };
@@ -183,7 +215,7 @@ function harness({ whoami = [{ loggedIn: true, accounts: [{ id: "acc1", name: "M
       throw new Error("unexpected " + args);
     },
   };
-  return { d, calls, said, asked };
+  return { d, calls, said, asked, takes: (key) => door(derive(key).word) === live };
 }
 const fresh = () => {
   process.env.AGENT_DESK_HOME = mkdtempSync(join(tmpdir(), "ad-home-"));
@@ -196,6 +228,7 @@ test("phone: first deploy logs in, deploys, waits, saves the key and the address
   const r = await phone({ dir, root: root() }, h.d);
   assert.equal(r.ok, true);
   assert.equal(r.address, "agent-desk.me.workers.dev");
+  assert.ok(h.takes(r.key)); // the QR code waits until the page takes this key
   assert.ok(h.calls.some((c) => c.args[0] === "login"));
   const dep = h.calls.find((c) => c.args[0] === "deploy");
   assert.deepEqual(dep.args, ["deploy", "--message", "agent-desk", "--tag", "agent-desk"]);

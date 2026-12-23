@@ -153,7 +153,11 @@ export async function run({ port = PORT, home = homedir(), collect, pageDir, fet
         lastPull = Date.now();
         const remote = await tie.prefs();
         remoteAt = remote?.at ?? 0;
-        if (remote && remote.at > prefs.at && prefsOk(remote.doc)) {
+        if (remote && !remote.doc) {
+          // nobody can open that box any more, and the Worker only takes newer settings
+          prefs = { ...prefs, at: Math.max(Date.now(), remote.at + 1) };
+          save("prefs.json", prefs);
+        } else if (remote && remote.at > prefs.at && prefsOk(remote.doc)) {
           prefs = remote.doc;
           save("prefs.json", prefs);
         }

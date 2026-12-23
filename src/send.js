@@ -16,9 +16,15 @@ export function link({ address, key }, f = globalThis.fetch) {
   return {
     put: (name, doc) => call(`/api/box/${name}`, { method: "PUT", body: JSON.stringify({ at: doc.at, body: lock(lockKey, name, doc) }) }),
     // The settings as the phone last left them, or null when it never wrote any.
+    // doc is null when they were locked with the key from before --new-key.
     async prefs() {
       const { boxes } = await call("/api/all");
-      return boxes.prefs ? { at: boxes.prefs.at, doc: unlock(lockKey, "prefs", boxes.prefs.body) } : null;
+      if (!boxes.prefs) return null;
+      let doc = null;
+      try {
+        doc = unlock(lockKey, "prefs", boxes.prefs.body);
+      } catch {}
+      return { at: boxes.prefs.at, doc };
     },
   };
 }
