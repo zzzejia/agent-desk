@@ -52,9 +52,9 @@ async function ask(q, def) {
 }
 const deps = { say, ask, wr: cloud.wr, fetch: globalThis.fetch, sleep: (ms) => new Promise((r) => setTimeout(r, ms)) };
 
-const status = async () => {
+const status = async (ms = 2000) => {
   try {
-    const s = await (await fetch(`http://127.0.0.1:${PORT}/api/status`, { signal: AbortSignal.timeout(2000) })).json();
+    const s = await (await fetch(`http://127.0.0.1:${PORT}/api/status`, { signal: AbortSignal.timeout(ms) })).json();
     return s.app === "agent-desk" ? s : null; // something else may be on this port
   } catch {
     return null;
@@ -129,7 +129,7 @@ async function stopIt(quiet) {
 }
 
 async function statusCmd() {
-  const s = await status();
+  const s = await status(20_000); // a stopped one refuses at once; only a very busy computer takes long
   if (!s) return say("Not running. Start it with: agent-desk start");
   say(`Running. Your page: http://127.0.0.1:${PORT}`);
   if (!s.phone) say("Phone: not set up. Run: agent-desk phone");

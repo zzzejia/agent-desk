@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
+import { createServer } from "node:http";
+import { promisify } from "node:util";
 import { derive, door, lock, newKey, unlock } from "../src/crypto.js";
 import { plan } from "../src/autostart.js";
 import { DEFAULT_PREFS, demoSource, hostOk, listen, prefsOk, run } from "../src/server.js";
@@ -168,6 +170,17 @@ test("command: help and unknown words, with nothing written", () => {
   assert.equal(bad.status, 1);
   assert.match(bad.stdout, /do not know "bogus"/);
   assert.throws(() => statSync(env.AGENT_DESK_HOME));
+});
+
+test("command: status waits for a busy computer, and says at once when nothing runs", async (t) => {
+  const bin = new URL("../bin/agent-desk.js", import.meta.url).pathname;
+  const slow = createServer((_, res) => setTimeout(() => res.end(JSON.stringify({ app: "agent-desk", pid: 1, phone: null })), 3000));
+  await new Promise((r) => slow.listen(0, "127.0.0.1", r));
+  t.after(() => slow.close());
+  const status = () => promisify(execFile)("node", [bin, "status"], { env: { ...process.env, AGENT_DESK_PORT: String(slow.address()?.port ?? 1) } });
+  assert.match((await status()).stdout, /^Running/);
+  await new Promise((r) => slow.close(r));
+  assert.match((await status()).stdout, /^Not running/);
 });
 
 test("copyApp: the program and its one dependency move to the new place, nothing else", () => {
