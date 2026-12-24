@@ -137,8 +137,10 @@ export async function phone({ name, domain, newKey: fresh, yes, dir = path("depl
     const r = await d.wr(["whoami", "--json"], { env, capture: true });
     return r.code === 0 ? jsonOf(r.out) : r;
   };
-  say("Checking your Cloudflare login (the first time this downloads Cloudflare's own tool, which can take a minute)...");
+  say("Checking your Cloudflare login. The first time this downloads Cloudflare's own tool (about 200 MB, several minutes on a slow connection)...");
+  const still = setInterval(() => say("Still downloading. Leave this window open."), 60000);
   let me = await who();
+  clearInterval(still);
   if (me?.err !== undefined && /network|ENOTFOUND|fetch failed|EAI_AGAIN|npm (error|ERR!)/i.test(me.err + me.out)) return fail(say, explain(me.err));
   if (!me?.loggedIn) {
     say(`\nYou are not logged in to Cloudflare yet. A browser window will open.

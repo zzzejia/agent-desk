@@ -265,6 +265,17 @@ test("phone: first deploy logs in, deploys, waits, saves the key and the address
   assert.deepEqual({ a: load("cloud.json").address, k: load("cloud.json").key }, { a: r.address, k: r.key });
 });
 
+test("phone: a slow first download says that it is still going, then stops saying it", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const dir = fresh(),
+    h = harness(),
+    wr = h.d.wr;
+  h.d.wr = (args, o) => (args[0] === "whoami" && t.mock.timers.tick(150000), wr(args, o));
+  assert.equal((await phone({ dir }, h.d)).ok, true);
+  t.mock.timers.tick(600000);
+  assert.equal(h.said.filter((s) => /Still downloading/.test(s)).length, 2);
+});
+
 test("phone: again keeps the key and the database, --new-key changes only the key", async () => {
   const dir = fresh(),
     rt = root();
