@@ -45,7 +45,7 @@ To see which chats are running and how much code you saved, it also runs `ps` an
 
 Without the phone step, nothing leaves your computer. The page is served on `127.0.0.1` only.
 
-With the phone step, every few seconds the program sends three things to the Worker on your Cloudflare account: what is at work now, the board (token totals per day for 14 days, and finished work for the last 8 days) and your settings. They hold project and chat names, a title (your own first words when a chat has none), one line about what a chat did, questions an agent waits on, model names, times and token counts.
+With the phone step, a few times a minute the program sends three things to the Worker on your Cloudflare account: what is at work now, the board (token totals per day for 14 days, and finished work for the last 8 days) and your settings. They hold project and chat names, a title (your own first words when a chat has none), one line about what a chat did, questions an agent waits on, model names, times and token counts.
 
 **Locked on your computer, key never sent.** Everything is locked on your computer (gzip, then AES-256-GCM, with a 32-byte key) before it leaves, and the key is never sent. The Worker stores only the locked boxes and a hash of a sign-in word made from the key. Cloudflare sees the size and timing of the boxes and your IP address, not their content. Nothing goes to us or anyone else.
 
@@ -55,7 +55,7 @@ Also contacted: GitHub (`npx github:` and `update` fetch the program), npm (to f
 
 ## What it costs
 
-Nothing, on Cloudflare's free plan. One computer and one phone, with an agent working all day, use about 35,000 of the 100,000 Worker requests and 22,000 of the 100,000 database rows allowed a day. Everything on your Cloudflare account shares these limits; when a day is used up, the phone shows old data until midnight UTC. The sums are in [docs/how-it-works.md](docs/how-it-works.md); Cloudflare's limits can change, so check them there too.
+Nothing, on Cloudflare's free plan. One computer and one phone, with an agent working all day, use about 22,000 of the 100,000 Worker requests and 8,000 of the 100,000 database rows allowed a day. Everything on your Cloudflare account shares these limits; when a day is used up, the phone shows old data until midnight UTC. The sums are in [docs/how-it-works.md](docs/how-it-works.md); Cloudflare's limits can change, so check them there too.
 
 ## Other commands
 

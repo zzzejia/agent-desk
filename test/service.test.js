@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { derive, door, lock, newKey, unlock } from "../src/crypto.js";
 import { plan } from "../src/autostart.js";
-import { DEFAULT_PREFS, demoSource, hostOk, listen, prefsOk } from "../src/server.js";
+import { DEFAULT_PREFS, demoSource, hostOk, listen, prefsOk, run } from "../src/server.js";
 import { copyApp, foreign, load, loadState, log, path, save, wipe } from "../src/store.js";
 
 const tmp = (n) => mkdtempSync(join(tmpdir(), `ad-${n}-`));
@@ -195,4 +195,38 @@ test("copyApp: the program and its one dependency move to the new place, nothing
     have("bin/f.js") && have("src/f.js") && have("cloud/f.js") && have("page/f.js") && have("package.json") && have("node_modules/qrcode-terminal/index.js"),
   );
   assert.ok(!have("test/f.js") && !have("secret.env") && !have("old.js"));
+});
+
+test("run: a chat at work all day stays far below the free plan, and its end is sent at once", async (t) => {
+  process.env.AGENT_DESK_HOME = join(tmp("rate"), "desk");
+  save("cloud.json", { address: "desk.test", key: newKey() });
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_800_000_000_000 });
+  const puts = [];
+  let work = true,
+    n = 0;
+  const { stop } = await run({
+    port: 0,
+    collect: async () => ({ live: { at: Date.now(), chats: [{ run: work }] }, board: { at: Date.now(), n: work ? ++n : n } }),
+    fetch: async (url, init) => {
+      if (init.method === "PUT") puts.push(url.split("/").pop());
+      return new Response('{"boxes":{}}');
+    },
+  });
+  t.after(stop);
+  const after = async (ms) => {
+    t.mock.timers.tick(ms);
+    for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
+  };
+  await after(0);
+  assert.deepEqual(puts, ["live", "board"]);
+  for (let s = 0; s < 3600; s += 8) await after(8000);
+  const hour = puts.length;
+  assert.ok(hour * 24 < 9000 && hour * 24 > 7000, `${hour * 24} rows a day`);
+  puts.length = 0;
+  await after(8000);
+  puts.length = 0;
+  work = false;
+  n++;
+  await after(8000);
+  assert.deepEqual(puts, ["live", "board"]);
 });

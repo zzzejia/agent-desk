@@ -127,9 +127,12 @@ export async function run({ port = PORT, home = homedir(), collect, pageDir, fet
     remoteAt = 0,
     lastPull = 0,
     sent = "",
+    liveAt = 0,
+    boardAt = 0,
     savedState = "",
     lastSend = null;
   const started = Date.now();
+  const busy = () => !!doc?.live?.chats?.some((c) => c.run);
 
   async function pullPrefs() {
     lastPull = Date.now();
@@ -166,11 +169,16 @@ export async function run({ port = PORT, home = homedir(), collect, pageDir, fet
       remoteAt = 0;
       lastPull = 0;
       sent = "";
+      liveAt = 0;
     }
+    // Every send is a database row, and all apps on the account share 100,000 a day. A chat that just ended is sent at once.
+    if (busy() && Date.now() - liveAt < 15_000) return;
+    liveAt = Date.now();
     try {
       await tie.put("live", doc.live);
       const board = JSON.stringify({ ...doc.board, at: 0 });
-      if (board !== sent) {
+      if (board !== sent && (!sent || !busy() || Date.now() - boardAt >= 30_000)) {
+        boardAt = Date.now();
         await tie.put("board", doc.board);
         sent = board;
       }
@@ -196,7 +204,7 @@ export async function run({ port = PORT, home = homedir(), collect, pageDir, fet
       log(`reading failed: ${e.message}`);
     }
     if (doc) await sync();
-    timer = setTimeout(cycle, doc?.live?.chats?.some((c) => c.run) ? 8_000 : 30_000);
+    timer = setTimeout(cycle, busy() ? 8_000 : 30_000);
   }
   let timer;
 

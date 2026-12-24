@@ -12,7 +12,7 @@
 
 ## The loop
 
-Every 8 seconds while a chat runs, else every 30 seconds: `collect` gives `{ live, board }`. `live` is sent each time. `board` is sent only when it changed (its `at` ignored). Settings come back from the phone at most every 30 seconds (one `GET /api/all`); a newer `at` wins and is saved. A settings change made on the computer is sent at once. A failed send is noted in `log.txt` once and shown by `agent-desk status`; the loop carries on.
+Every 8 seconds while a chat runs, else every 30 seconds: `collect` gives `{ live, board }`. The page on the computer shows each one. To the phone, `live` goes every second time (about every 16 seconds) while a chat runs, and `board` at most every 30 seconds and only when it changed (its `at` ignored). When the last chat stops, both go at once. Settings come back from the phone at most every 30 seconds (one `GET /api/all`); a newer `at` wins and is saved. A settings change made on the computer is sent at once. A failed send is noted in `log.txt` once and shown by `agent-desk status`; the loop carries on.
 
 Local API (loopback only; any `Host` except `127.0.0.1`, `localhost` and `*.ts.net` is refused):
 
@@ -65,10 +65,10 @@ The limits that matter are 100,000 Worker requests a day and 100,000 D1 rows wri
 
 | | per day |
 |---|---|
-| computer sends "now" every 8 s | 10,800 requests, 10,800 rows written |
-| computer sends the last 8 days when it changed (every 8 s at worst) | 10,800 requests, 10,800 rows written |
+| computer sends "now" every 16 s | 5,400 requests, 5,400 rows written |
+| computer sends the last 8 days when it changed (every 32 s at worst) | 2,700 requests, 2,700 rows written |
 | computer checks for settings from the phone, every 30 s | 2,880 requests |
 | a phone with the page open all day, asking every 8 s | 10,800 requests |
-| **one computer and one phone** | **about 35,000 requests, 21,600 rows written** |
+| **one computer and one phone** | **about 22,000 requests, 8,100 rows written** |
 
-Four phones open all day still stay under 70,000 requests. When nothing runs, the computer sends every 30 s. If a limit is passed, Cloudflare refuses calls until midnight UTC; the page then shows old data.
+Four phones open all day still stay under 60,000 requests. When nothing runs, the computer sends every 30 s. If a limit is passed, Cloudflare refuses calls until midnight UTC; the page then shows old data.
