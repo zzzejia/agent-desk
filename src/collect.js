@@ -10,6 +10,7 @@ const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
 const KEEP = 10 * MIN; // how long a helper that has ended stays in the tree
 const KEEP_DAYS = 14; // the ledger and the readers look this far back
+const FAMILY = 5; // chats started by one chat on one day that keep a row of their own
 const TOOLS = {
   claude: ["Claude Code", () => import("./readers/claude.js")],
   codex: ["Codex", () => import("./readers/codex.js")],
@@ -266,10 +267,28 @@ export async function collect({ home, now = Date.now(), state, prefs = {} }) {
     state.pins[id] = { title: c.title ?? "New chat", p: c.p, tool: c.tool, last: c.last, tok, usd, ...(part && { part }) };
   }
   const week = chats.filter((c) => !c.job && day(c.last) >= floor).sort((a, b) => b.last - a.last);
-  const events = week.map((c) => {
+  // A chat can start hundreds of others in a day. The newest five each keep a row; the rest share one that counts them.
+  // Its tokens leave out those that `live` holds as well, or the tree would count them twice.
+  const inLive = new Set(live.filter((c) => !c.job).map((c) => sha(c.id)));
+  const starters = new Set(week.map((c) => c.up));
+  const families = new Map();
+  const rows = week.filter((c) => {
+    if (!c.up || c.finished || starters.has(c.id)) return true;
+    const key = [c.up, c.p, day(c.last)].join("\n");
+    return (families.get(key) ?? families.set(key, []).get(key)).push(c) <= FAMILY;
+  });
+  const events = rows.map((c) => {
     const { tok, usd, part } = tally(c.uses, ...c.helpers.map((h) => h.uses));
     return { id: sha(c.id), p: c.p, at: c.last, day: day(c.last), k: c.finished ? "done" : "work", t: c.title ?? "New chat", line: c.line, tool: c.tool, link: c.link, n: null, up: c.up ? sha(c.up) : null, tok, usd, ...(part && { part }) };
   });
+  for (const [key, l] of families) {
+    const rest = l.slice(FAMILY);
+    if (!rest.length) continue;
+    const [c] = rest;
+    const old = rest.filter((x) => !inLive.has(sha(x.id)));
+    const { tok, usd, part } = tally(...old.flatMap((x) => [x.uses, ...x.helpers.map((h) => h.uses)]));
+    events.push({ id: sha("more " + key), p: c.p, at: c.last, day: day(c.last), k: "work", t: "Chats started by another chat", line: null, tool: c.tool, link: null, n: null, up: sha(c.up), more: rest.length, old: old.length, tok, usd, ...(part && { part }) });
+  }
   const saved = new Map(); // [project, day] -> [commits, the last one's time], over every repository of the project
   const repoOf = [...new Map(week.filter((c) => c.root?.git).map((c) => [c.p + "\n" + c.root.root, [c.p, c.root.root]])).values()];
   const found = new Map();
@@ -287,9 +306,13 @@ export async function collect({ home, now = Date.now(), state, prefs = {} }) {
     else events.push({ id: sha(`git ${p} ${d}`), p, at, day: d, k: "work", t: "Code saved", line: null, tool: null, link: null, n, up: null, tok: null, usd: null });
   }
   events.sort((a, b) => b.at - a.at);
+  // The board takes 400 rows. Every day gives its newest first, so a busy day cannot push out the others.
+  const rank = new Map();
+  const nth = {};
+  for (const e of events) rank.set(e, (nth[e.day] = (nth[e.day] ?? 0) + 1));
+  events.sort((a, b) => rank.get(a) - rank.get(b));
   const asks = week.filter((c) => c.ask && c.ask.at >= now - 3 * DAY).map((c) => ({ id: sha(c.id), p: c.p, at: c.ask.at, t: c.title ?? "New chat", q: c.ask.q, tool: c.tool, link: c.link }))
     .sort((a, b) => b.at - a.at).slice(0, 20);
-  const inLive = new Set(live.filter((c) => !c.job).map((c) => sha(c.id)));
   const pinnedChats = chatPins.filter((id) => state.pins[id] && !inLive.has(id)).map((id) => ({ id, ...state.pins[id] }));
   const board = { v: 1, at: now, tz: Intl.DateTimeFormat().resolvedOptions().timeZone, projects, events: events.slice(0, 400), asks, pinned: pinnedChats, tokens: ledger.tokens, priced: checked,
     tools: out.map((t) => ({ id: t.id, found: t.found, error: t.error })) };

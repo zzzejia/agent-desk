@@ -381,3 +381,28 @@ test("a helper kept in the 60 rows hangs on the nearest parent that is there, no
   assert.equal(by.get(sha(id(1401) + "C")).up, sha(id(1401) + "G"));
   assert.equal(rows.every((x) => x.up === null || by.has(x.up)), true);
 });
+
+test("hundreds of chats started by one chat: a few rows and a count, and the days before stay", async () => {
+  const h = house();
+  const boss = id(1200);
+  const kid = (n, at) => chat(h, id(n), [{ type: "derived-from", sessions: [{ id: boss, via: "subprocess" }] }, user(at - MIN, "check " + n), reply(at, "k" + n)]);
+  chat(h, boss, [user(NOW - 9 * 3600000, "the boss"), reply(NOW - 5 * MIN, "b")]);
+  for (let i = 0; i < 450; i++) kid(2000 + i, NOW - 4 * 3600000 - i * 1000); // out of the live list
+  for (let i = 0; i < 10; i++) kid(3000 + i, NOW - 3600000 - i * 1000); // in it
+  for (let d = 1; d < 8; d++) chat(h, id(1200 + d), [user(NOW - d * DAY, "day " + d), reply(NOW - d * DAY, "d" + d)]);
+  const { board, live } = await run(h);
+  const today = board.events.filter((e) => e.day === day(NOW));
+  const more = today.find((e) => e.more);
+  assert.deepEqual([today.length, more.more, more.old, more.tok, more.up], [1 + 5 + 1, 455, 450, 450 * 1500, sha(boss)]);
+  assert.equal(live.chats.length, 11);
+  for (let d = 1; d < 8; d++) assert.ok(board.events.some((e) => e.t === "day " + d), "day " + d);
+});
+
+test("500 chats of your own in one day do not push out the days before", async () => {
+  const h = house();
+  for (let i = 0; i < 500; i++) chat(h, id(4000 + i), [user(NOW - 4 * 3600000 - i * 1000, "own " + i), reply(NOW - 4 * 3600000 - i * 1000, "o" + i)]);
+  chat(h, id(4999), [user(NOW - 3 * DAY, "three days ago"), reply(NOW - 3 * DAY, "t")]);
+  const { board } = await run(h);
+  assert.equal(board.events.length, 400);
+  assert.ok(board.events.some((e) => e.t === "three days ago"));
+});

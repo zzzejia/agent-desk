@@ -717,6 +717,26 @@ if (want(10)) {
     e.close();
   }
 
+  // a row that stands for many chats: counted in Days, never drawn as one chat
+  const many = await serve({ mutate: (d) => {
+    const e = d.board.events.find((x) => x.tool && x.k === "work" && x.day < d.board.events[0].day);
+    d.board.events.push({ ...e, id: "more1", at: e.at - 1, t: "Chats started by another chat", line: null, link: null, up: "nobody", more: 144, old: 144, tok: 9e6, usd: 3 });
+    return d;
+  } });
+  const y = await open(many);
+  await settle(y);
+  const boxes = await y.locator(".node b").allInnerTexts();
+  check("many chats in one row: the tree counts them and draws no chat for them", !boxes.some((t) => /another chat/.test(t)) && /and 144 older/.test(await y.evaluate(() => document.body.textContent)));
+  await y.click('[data-view="days"]');
+  await settle(y, 300);
+  const folds = await y.locator('summary[data-f^="rest:"]').allInnerTexts();
+  check("many chats in one row: the day counts them", folds.some((t) => /\b145 more chats/.test(t)), folds.join(" | "));
+  await y.evaluate(() => document.querySelectorAll('details[data-k^="rest:"]').forEach((x) => (x.open = true)));
+  check("many chats in one row: the row says how many", /144 more, started by another chat/.test(await text(y)));
+  await audit(y, "Many chats in one row");
+  await y.ctx.close();
+  many.close();
+
   // the demo: one partly priced project, one pinned quiet chat, and rows that still add up
   const d = demo(Date.now(), "full"), sum = (l) => l.reduce((x, y) => x + y, 0);
   const spent = Object.entries(d.live.spent), rows = (n) => d.board.tokens.slice(-3 * n);

@@ -102,7 +102,7 @@ export function model(d, now, ui = {}) {
   const known = (t) => (Object.hasOwn(TOOLS, t) ? t : null);
   const events = list(b.events)
     .filter((e) => isDay(e.day))
-    .map((e) => ({ id: String(e.id), p: home(e.id, e.p), at: e.at, day: e.day, big: e.k === "done", t: title(e), line: e.line ? String(e.line) : null, tool: known(e.tool), link: safeLink(e.link), n: count(e.n), timed: true, raw: e }))
+    .map((e) => ({ id: String(e.id), p: home(e.id, e.p), at: e.at, day: e.day, big: e.k === "done", t: title(e), line: e.line ? String(e.line) : null, tool: known(e.tool), link: safeLink(e.link), n: count(e.n), more: count(e.more), timed: true, raw: e }))
     .sort((x, y) => count(y.at) - count(x.at));
   const asks = list(b.asks)
     .map((a) => ({ id: String(a.id), p: home(a.id, a.p), at: a.at, t: title(a), q: String(a.q || ""), tool: known(a.tool), link: safeLink(a.link) }))
@@ -131,7 +131,7 @@ export function model(d, now, ui = {}) {
     }
   }
   // the chats of the last 8 days that are no longer running
-  for (const e of events) if ("up" in e.raw && e.tool) add({ id: e.id, up: up(e.raw), p: e.p, t: e.t, old: true, tool: e.tool, run: false, last: e.at, ran: null, ...used(e.raw), line: e.line, link: e.link });
+  for (const e of events) if ("up" in e.raw && e.tool && (!e.more || e.raw.old)) add({ id: e.id, more: count(e.raw.old), up: up(e.raw), p: e.p, t: e.t, old: true, tool: e.tool, run: false, last: e.at, ran: null, ...used(e.raw), line: e.line, link: e.link });
   const lifted = new Set(pins.filter((x) => x.k === "chat").map((x) => x.id));
   for (const n of nodes.values()) {
     let boss = nodes.get(n.up);
@@ -176,7 +176,7 @@ export function model(d, now, ui = {}) {
 }
 const roots = () => [...M.nodes.values()].filter((n) => !n.boss && !n.lift && !M.P(n.p).hide);
 /** What decides the layout. While it stays the same only numbers change, so nothing is redrawn. */
-export const liveKey = () => JSON.stringify([M.today, M.state, M.none, M.run.map((c) => c.id), [...M.nodes.values()].map((n) => [n.id, n.up, n.p, n.run, n.quiet, n.t, n.model, n.steps, n.link, n.lift, !!n.min])]);
+export const liveKey = () => JSON.stringify([M.today, M.state, M.none, M.run.map((c) => c.id), [...M.nodes.values()].map((n) => [n.id, n.up, n.p, n.run, n.quiet, n.t, n.model, n.steps, n.link, n.lift, n.more, !!n.min])]);
 
 const dayWord = (day) => (day === M.today ? "Today" : day === shift(M.today, -1) ? "Yesterday" : dateWords(day));
 const whenWords = (ms) => {
@@ -263,8 +263,8 @@ export function banner(ui) {
 // ---- lines of finished work
 // One line: what the thing is, then its project, when, and which tool did it. Opens in place for its sentence and "Continue".
 function lineHTML(e, { project = true, day = false } = {}) {
-  const meta = [project && `<span class="pn">${esc(M.P(e.p).name)}</span>`, [day && dayWord(e.day), e.timed && M.hhmm(e.at)].filter(Boolean).join(" "), !e.big && (!e.tool ? "code saved" : "chat ended"), e.tool && app(e.tool), e.n ? plural(e.n, "code change").replace(/ /g, "&nbsp;") : ""].filter(Boolean).join(" · ");
-  const head = `<span class="mark">${e.big ? `<span class="blk">${TICK}</span>` : "<i></i>"}</span><div><p class="${e.big ? "landmark" : "minor"}">${esc(e.t)}</p><p class="small">${meta}</p></div>`;
+  const meta = [project && `<span class="pn">${esc(M.P(e.p).name)}</span>`, [day && dayWord(e.day), e.timed && M.hhmm(e.at)].filter(Boolean).join(" "), !e.big && (!e.tool ? "code saved" : !e.more && "chat ended"), e.tool && app(e.tool), e.n ? plural(e.n, "code change").replace(/ /g, "&nbsp;") : ""].filter(Boolean).join(" · ");
+  const head = `<span class="mark">${e.big ? `<span class="blk">${TICK}</span>` : "<i></i>"}</span><div><p class="${e.big ? "landmark" : "minor"}">${e.more ? `${e.more} more, started by another chat` : esc(e.t)}</p><p class="small">${meta}</p></div>`;
   const body = (e.line ? `<p class="dim">${esc(e.line)}</p>` : "") + cont(e);
   return `<li ${H(e.p)}>${body ? `<details class="ln" data-k="e:${esc(e.id)}"><summary data-f="e:${esc(e.id)}">${head}</summary><div class="ln-more">${body}</div></details>` : `<div class="ln"><div class="ln-head">${head}</div></div>`}</li>`;
 }
@@ -347,11 +347,17 @@ function branch(key, l) {
   if (more.length === 1) show.push(more.pop());
   const n = more.filter((x) => x.run).length,
     words = `${more.every(small) ? plural(more.length, "helper") : more.length + " more"}${M.off ? "" : n === more.length ? " at work" : `, ${n} at work`}`;
-  return show.map(nodeHTML).join("") + cluster("w:" + key, more, words, M.off ? "" : n ? " on run" : " on") + cluster("s:" + key, still, still.length + " earlier", "");
+  return show.map(nodeHTML).join("") + cluster("w:" + key, more, words, M.off ? "" : n ? " on run" : " on") + cluster("s:" + key, still, heads(still) + " earlier", "");
 }
 const cluster = (key, l, words, cls) =>
   l.length ? `<li class="rest${cls}" ${H(l[0].p)}><details data-k="${esc(key)}"><summary data-f="${esc(key)}">${bunch(l)}<span class="nt"><span class="small">${words}</span>${plain(l.map(cost).reduce(add2, [null, null]), "small")}</span></summary><ul class="kids">${few(l)}</ul></details></li>` : "";
-const few = (l) => l.slice(0, 20).map(nodeHTML).join("") + (l.length > 20 ? `<li class="small older">and ${l.length - 20} older</li>` : "");
+// Some rows stand for many chats (`more`): they are counted, not drawn.
+const heads = (l) => l.reduce((s, x) => s + (x.more || 1), 0);
+const few = (l) => {
+  const one = l.filter((n) => !n.more).slice(0, 20),
+    older = heads(l) - one.length;
+  return one.map(nodeHTML).join("") + (older ? `<li class="small older">and ${older} older</li>` : "");
+};
 const bunch = (l) => `<span class="bunch" aria-hidden="true">${l.slice(0, 4).map((n) => `<i>${mono(maker(n))}</i>`).join("")}</span>`;
 /** The projects with their top chats, and what each has at work. */
 function groups() {
@@ -488,7 +494,7 @@ function daySection(day, ui) {
     rest = evs.filter((e) => !e.big),
     show = big.slice(0, 4),
     hid = [...big.slice(4), ...rest];
-  const words = [[big.length - show.length, "finished", "finished"], [rest.filter((e) => e.tool).length, "chat", "chats"], [rest.filter((e) => !e.tool).length, "code save", "code saves"]]
+  const words = [[big.length - show.length, "finished", "finished"], [heads(rest.filter((e) => e.tool)), "chat", "chats"], [rest.filter((e) => !e.tool).length, "code save", "code saves"]]
     .filter((x) => x[0])
     .map(([c, one, many], i) => `${c} ${i || !show.length ? "" : "more "}${c === 1 ? one : many}`)
     .join(", ");
